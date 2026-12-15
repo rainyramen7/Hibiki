@@ -1,0 +1,53 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle dashed ricochet path: puck (38,65) -> bank (40.35,34.15) -> chime (64,46) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M38.5,58L40.2,36"
+        android:strokeWidth="1.6"
+        android:strokeColor="#666F685E"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42.5,35.2L53,40.5"
+        android:strokeWidth="1.6"
+        android:strokeColor="#666F685E"
+        android:strokeLineCap="round" />
+
+    <!-- Charcoal ink bank wall -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,40L53,27"
+        android:strokeWidth="3.8"
+        android:strokeColor="#262421"
+        android:strokeLineCap="round" />
+
+    <!-- Brushed-brass chime ring + warm gold inner resonance -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M64,33a13,13 0 1,0 0,26a13,13 0 1,0 0,-26z"
+        android:strokeWidth="3.6"
+        android:strokeColor="#B68B4C" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M64,38.5a7.5,7.5 0 1,0 0,15a7.5,7.5 0 1,0 0,-15z"
+        android:strokeWidth="1.3"
+        android:strokeColor="#D9A441" />
+    <path
+        android:fillColor="#D9A441"
+        android:pathData="M64,43.7a2.3,2.3 0 1,0 0,4.6a2.3,2.3 0 1,0 0,-4.6z" />
+
+    <!-- Vermilion hanko puck -->
+    <path
+        android:fillColor="#C84B31"
+        android:pathData="M38,56.5a8.5,8.5 0 1,0 0,17a8.5,8.5 0 1,0 0,-17z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M38,59a6,6 0 1,0 0,12a6,6 0 1,0 0,-12z"
+        android:strokeWidth="1.0"
+        android:strokeColor="#38FFFFFF" />
+</vector>

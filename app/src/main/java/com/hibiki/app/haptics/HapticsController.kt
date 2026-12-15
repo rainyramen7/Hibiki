@@ -220,13 +220,34 @@ class AndroidHapticsController(context: Context) : HapticsController {
         vib: Vibrator,
         vararg primitives: Pair<Int, Float>,
     ): VibrationEffect? {
-        val ids = IntArray(primitives.size) { primitives[it].first }
-        if (!vib.areAllPrimitivesSupported(*ids)) return null
+        if (primitives.any { (id, _) -> !isPrimitiveSupported(vib, id) }) return null
         val composition = VibrationEffect.startComposition()
         for ((primitiveId, scale) in primitives) {
             composition.addPrimitive(primitiveId, scale)
         }
         return composition.compose()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun isPrimitiveSupported(vib: Vibrator, primitiveId: Int): Boolean = when (primitiveId) {
+        VibrationEffect.Composition.PRIMITIVE_CLICK ->
+            vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+
+        VibrationEffect.Composition.PRIMITIVE_TICK ->
+            vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)
+
+        VibrationEffect.Composition.PRIMITIVE_QUICK_RISE ->
+            vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE)
+
+        VibrationEffect.Composition.PRIMITIVE_THUD ->
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_THUD)
+
+        VibrationEffect.Composition.PRIMITIVE_LOW_TICK ->
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+
+        else -> false
     }
 
     private fun buildOneShotEffect(event: PhysicsEvent): VibrationEffect? {

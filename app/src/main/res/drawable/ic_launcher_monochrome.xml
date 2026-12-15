@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Charcoal ink bank wall -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,40L53,27"
+        android:strokeWidth="4.0"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round" />
+
+    <!-- Chime ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M64,33a13,13 0 1,0 0,26a13,13 0 1,0 0,-26z"
+        android:strokeWidth="3.6"
+        android:strokeColor="#000000" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M64,43.5a2.5,2.5 0 1,0 0,5a2.5,2.5 0 1,0 0,-5z" />
+
+    <!-- Puck -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M38,56.5a8.5,8.5 0 1,0 0,17a8.5,8.5 0 1,0 0,-17z" />
+</vector>
