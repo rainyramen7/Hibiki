@@ -72,15 +72,15 @@ object GameReducer {
     private const val CLEAR_AUTO_ADVANCE_SEC = 0.95f
     private const val MAX_RIPPLES = 8
     private const val MAX_TRAIL_POINTS = 120
-    private const val AIM_TICK_DEGREES = 1.5
+    private const val AIM_TICK_DEGREES = 2.0
     private const val AIM_CANCEL_RADIUS_DP = 18f
-    private const val FINE_STEP_DP = 1.2f
-    private const val COARSE_STEP_DP = 6.5f
-    private const val FINE_DEG_PER_DP = 0.14f
-    private const val COARSE_DEG_PER_DP = 0.78f
-    private const val PULL_PRECISION_START_DP = 50f
-    private const val PULL_PRECISION_FULL_DP = 160f
-    private const val MIN_PULL_PRECISION_FACTOR = 0.60f
+    private const val FINE_STEP_DP = 0.8f
+    private const val COARSE_STEP_DP = 3.2f
+    private const val FINE_DEG_PER_DP = 0.30f
+    private const val COARSE_DEG_PER_DP = 1.05f
+    private const val PULL_PRECISION_START_DP = 65f
+    private const val PULL_PRECISION_FULL_DP = 180f
+    private const val MIN_PULL_PRECISION_FACTOR = 0.78f
 
     fun loadRoom(room: Room): GameUiState = GameUiState(
         room = room,

@@ -57,7 +57,7 @@ class GameReducerTest {
         assertTrue(firstAiming.preview!!.firstImpact.x < room1.spawn.x)
         assertTrue(firstAiming.preview!!.firstImpact.y < room1.spawn.y)
 
-        // Small lateral 1dp micro-adjustment must produce a very fine (< 0.3 deg) rotation and no jitter tick
+        // Small lateral 1dp micro-adjustment must produce a fine (< 0.5 deg) rotation
         val startAngleDeg = Math.toDegrees(firstAngle!!.toDouble())
         val tinyNudge = GameReducer.onDragMove(
             firstPull.state,
@@ -66,9 +66,9 @@ class GameReducerTest {
         )
         val nudgeAngleDeg = Math.toDegrees((tinyNudge.state.phase as PlayPhase.Aiming).angleRad!!.toDouble())
         val nudgeDeltaDeg = kotlin.math.abs(nudgeAngleDeg - startAngleDeg)
-        assertTrue("Expected fine vernier nudge < 0.3 deg, got $nudgeDeltaDeg", nudgeDeltaDeg in 0.01..0.3)
+        assertTrue("Expected fine vernier nudge < 0.5 deg, got $nudgeDeltaDeg", nudgeDeltaDeg in 0.05..0.5)
 
-        // Sweeping steadily past 1.5 deg must trigger an aim tick
+        // Sweeping steadily past 2.0 deg must trigger an aim tick
         var current = tinyNudge.state
         var sawTick = false
         for (step in 1..20) {
@@ -80,7 +80,7 @@ class GameReducerTest {
             current = res.state
             if (res.aimTick) sawTick = true
         }
-        assertTrue("Expected aimTick when sweeping past 1.5 deg bucket", sawTick)
+        assertTrue("Expected aimTick when sweeping past 2.0 deg bucket", sawTick)
     }
 
     @Test
@@ -96,12 +96,12 @@ class GameReducerTest {
         )
         val baseAngle = (start.state.phase as PlayPhase.Aiming).angleRad!!
 
-        // 15dp total lateral travel in tiny 1dp slow steps (fine adjustment)
+        // 15dp total lateral travel in tiny 0.75dp slow steps (fine adjustment)
         var slowState = start.state
-        for (i in 1..15) {
+        for (i in 1..20) {
             slowState = GameReducer.onDragMove(
                 slowState,
-                anchor + Vec2(i * 3f, 150f),
+                anchor + Vec2(i * 2.25f, 150f),
                 cancelRadiusPx = cancelPx,
             ).state
         }
@@ -109,18 +109,19 @@ class GameReducerTest {
             Math.toDegrees(((slowState.phase as PlayPhase.Aiming).angleRad!! - baseAngle).toDouble()),
         )
 
-        // Same 15dp total lateral travel in 2 brisk 7.5dp steps (coarse sweep)
+        // Same 15dp total lateral travel in 3 brisk 5dp steps (coarse sweep)
         var fastState = start.state
-        fastState = GameReducer.onDragMove(fastState, anchor + Vec2(22.5f, 150f), cancelRadiusPx = cancelPx).state
+        fastState = GameReducer.onDragMove(fastState, anchor + Vec2(15f, 150f), cancelRadiusPx = cancelPx).state
+        fastState = GameReducer.onDragMove(fastState, anchor + Vec2(30f, 150f), cancelRadiusPx = cancelPx).state
         fastState = GameReducer.onDragMove(fastState, anchor + Vec2(45f, 150f), cancelRadiusPx = cancelPx).state
         val fastDeltaDeg = kotlin.math.abs(
             Math.toDegrees(((fastState.phase as PlayPhase.Aiming).angleRad!! - baseAngle).toDouble()),
         )
 
-        assertTrue("Slow 15dp adjustment should stay fine (< 3 deg), got $slowDeltaDeg", slowDeltaDeg in 1.0..3.0)
+        assertTrue("Slow 15dp adjustment should stay fine (3..6 deg), got $slowDeltaDeg", slowDeltaDeg in 3.0..6.0)
         assertTrue(
-            "Fast sweep ($fastDeltaDeg deg) should turn significantly faster than slow micro-adjust ($slowDeltaDeg deg)",
-            fastDeltaDeg > slowDeltaDeg * 3.0,
+            "Fast sweep ($fastDeltaDeg deg) should turn >2.5x faster than slow micro-adjust ($slowDeltaDeg deg)",
+            fastDeltaDeg > slowDeltaDeg * 2.5,
         )
     }
 
