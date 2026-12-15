@@ -43,7 +43,7 @@ class GameReducerTest {
     }
 
     @Test
-    fun validPullBackAimsOppositeToDragAndEmitsThreeDegreeAimTicks() {
+    fun validPullBackAimsOppositeToDragAndEmitsFineVernierAimTicks() {
         val initial = GameReducer.loadRoom(room1)
         val anchor = Vec2(500f, 800f)
         val started = GameReducer.onDragStart(initial, anchor)
@@ -57,35 +57,71 @@ class GameReducerTest {
         assertTrue(firstAiming.preview!!.firstImpact.x < room1.spawn.x)
         assertTrue(firstAiming.preview!!.firstImpact.y < room1.spawn.y)
 
-        // Settle at a clean bucket center (-133.5 deg, midpoint of [-135, -132))
-        val radius = 150f
-        fun dragPointForLaunchDeg(launchDeg: Double): Vec2 {
-            val rad = Math.toRadians(launchDeg)
-            val dir = Vec2(cos(rad).toFloat(), sin(rad).toFloat())
-            return anchor - dir * radius
-        }
-
-        val settled = GameReducer.onDragMove(
+        // Small lateral 1dp micro-adjustment must produce a very fine (< 0.3 deg) rotation and no jitter tick
+        val startAngleDeg = Math.toDegrees(firstAngle!!.toDouble())
+        val tinyNudge = GameReducer.onDragMove(
             firstPull.state,
-            dragPointForLaunchDeg(-133.5),
+            anchor + Vec2(100.7f, 99.3f),
             cancelRadiusPx = 18f,
+        )
+        val nudgeAngleDeg = Math.toDegrees((tinyNudge.state.phase as PlayPhase.Aiming).angleRad!!.toDouble())
+        val nudgeDeltaDeg = kotlin.math.abs(nudgeAngleDeg - startAngleDeg)
+        assertTrue("Expected fine vernier nudge < 0.3 deg, got $nudgeDeltaDeg", nudgeDeltaDeg in 0.01..0.3)
+
+        // Sweeping steadily past 1.5 deg must trigger an aim tick
+        var current = tinyNudge.state
+        var sawTick = false
+        for (step in 1..20) {
+            val res = GameReducer.onDragMove(
+                current,
+                anchor + Vec2(100.7f - step * 3f, 99.3f + step * 3f),
+                cancelRadiusPx = 18f,
+            )
+            current = res.state
+            if (res.aimTick) sawTick = true
+        }
+        assertTrue("Expected aimTick when sweeping past 1.5 deg bucket", sawTick)
+    }
+
+    @Test
+    fun vernierGearingMovesSlowerForMicroAdjustmentsThanFastSweeps() {
+        val initial = GameReducer.loadRoom(room1)
+        val anchor = Vec2(500f, 800f)
+        // Use Pixel-like density (3px/dp -> cancelRadiusPx = 54f)
+        val cancelPx = 54f
+        val start = GameReducer.onDragMove(
+            GameReducer.onDragStart(initial, anchor).state,
+            anchor + Vec2(0f, 150f), // 50dp straight down -> launch straight up (-90 deg)
+            cancelRadiusPx = cancelPx,
+        )
+        val baseAngle = (start.state.phase as PlayPhase.Aiming).angleRad!!
+
+        // 15dp total lateral travel in tiny 1dp slow steps (fine adjustment)
+        var slowState = start.state
+        for (i in 1..15) {
+            slowState = GameReducer.onDragMove(
+                slowState,
+                anchor + Vec2(i * 3f, 150f),
+                cancelRadiusPx = cancelPx,
+            ).state
+        }
+        val slowDeltaDeg = kotlin.math.abs(
+            Math.toDegrees(((slowState.phase as PlayPhase.Aiming).angleRad!! - baseAngle).toDouble()),
         )
 
-        // Tiny 0.5 deg jitter inside the same 3 deg bucket must NOT re-trigger aimTick
-        val jitter = GameReducer.onDragMove(
-            settled.state,
-            dragPointForLaunchDeg(-133.0),
-            cancelRadiusPx = 18f,
+        // Same 15dp total lateral travel in 2 brisk 7.5dp steps (coarse sweep)
+        var fastState = start.state
+        fastState = GameReducer.onDragMove(fastState, anchor + Vec2(22.5f, 150f), cancelRadiusPx = cancelPx).state
+        fastState = GameReducer.onDragMove(fastState, anchor + Vec2(45f, 150f), cancelRadiusPx = cancelPx).state
+        val fastDeltaDeg = kotlin.math.abs(
+            Math.toDegrees(((fastState.phase as PlayPhase.Aiming).angleRad!! - baseAngle).toDouble()),
         )
-        assertFalse(jitter.aimTick)
 
-        // Rotating by >= 3 deg into the next bucket MUST emit aimTick == true
-        val rotated = GameReducer.onDragMove(
-            jitter.state,
-            dragPointForLaunchDeg(-129.5),
-            cancelRadiusPx = 18f,
+        assertTrue("Slow 15dp adjustment should stay fine (< 3 deg), got $slowDeltaDeg", slowDeltaDeg in 1.0..3.0)
+        assertTrue(
+            "Fast sweep ($fastDeltaDeg deg) should turn significantly faster than slow micro-adjust ($slowDeltaDeg deg)",
+            fastDeltaDeg > slowDeltaDeg * 3.0,
         )
-        assertTrue(rotated.aimTick)
     }
 
     @Test

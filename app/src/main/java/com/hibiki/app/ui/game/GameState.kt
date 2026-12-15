@@ -6,6 +6,8 @@ import com.hibiki.app.physics.PhysicsEvent
 import com.hibiki.app.physics.PuckState
 import com.hibiki.app.physics.Room
 import com.hibiki.app.physics.Vec2
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.floor
 
@@ -70,7 +72,15 @@ object GameReducer {
     private const val CLEAR_AUTO_ADVANCE_SEC = 0.95f
     private const val MAX_RIPPLES = 8
     private const val MAX_TRAIL_POINTS = 120
-    private const val AIM_TICK_DEGREES = 3.0
+    private const val AIM_TICK_DEGREES = 1.5
+    private const val AIM_CANCEL_RADIUS_DP = 18f
+    private const val FINE_STEP_DP = 1.2f
+    private const val COARSE_STEP_DP = 6.5f
+    private const val FINE_DEG_PER_DP = 0.14f
+    private const val COARSE_DEG_PER_DP = 0.78f
+    private const val PULL_PRECISION_START_DP = 50f
+    private const val PULL_PRECISION_FULL_DP = 160f
+    private const val MIN_PULL_PRECISION_FACTOR = 0.60f
 
     fun loadRoom(room: Room): GameUiState = GameUiState(
         room = room,
@@ -116,7 +126,8 @@ object GameReducer {
 
         val pull = phase.dragStartPx - pointPx
         val effectiveCancelRadius = cancelRadiusPx.coerceAtLeast(1e-3f)
-        if (pull.length() < effectiveCancelRadius) {
+        val pullLen = pull.length()
+        if (pullLen < effectiveCancelRadius) {
             return ReduceResult(
                 state = state.copy(
                     phase = phase.copy(
@@ -130,7 +141,40 @@ object GameReducer {
             )
         }
 
-        val angleRad = atan2(pull.y, pull.x)
+        val rawAngleRad = atan2(pull.y, pull.x)
+        val prevAngleRad = phase.angleRad
+        val angleRad = if (prevAngleRad == null) {
+            rawAngleRad
+        } else {
+            val prevPull = phase.dragStartPx - phase.dragCurrentPx
+            val prevLen = prevPull.length()
+            if (prevLen < 1e-3f) {
+                rawAngleRad
+            } else {
+                val rawDeltaRad = shortestAngleDelta(
+                    from = atan2(prevPull.y, prevPull.x),
+                    to = rawAngleRad,
+                )
+                val dpScale = (effectiveCancelRadius / AIM_CANCEL_RADIUS_DP).coerceAtLeast(1e-3f)
+                val midRadiusPx = (prevLen + pullLen) * 0.5f
+                val arcDispDp = (rawDeltaRad * midRadiusPx) / dpScale
+                val stepDp = abs(arcDispDp)
+
+                // Speed-adaptive vernier curve: silky fine control for slow micro-adjustments,
+                // ramping smoothly up to brisk coarse sweeps when moving quickly.
+                val speedT = smoothstep(FINE_STEP_DP, COARSE_STEP_DP, stepDp)
+                val degPerDp = FINE_DEG_PER_DP + (COARSE_DEG_PER_DP - FINE_DEG_PER_DP) * speedT
+
+                // Extra precision when pulling farther back from the anchor.
+                val pullDp = pullLen / dpScale
+                val pullT = smoothstep(PULL_PRECISION_START_DP, PULL_PRECISION_FULL_DP, pullDp)
+                val pullFactor = 1f - (1f - MIN_PULL_PRECISION_FACTOR) * pullT
+
+                val deltaRad = Math.toRadians((arcDispDp * degPerDp * pullFactor).toDouble()).toFloat()
+                wrapAngleRad(prevAngleRad + deltaRad)
+            }
+        }
+
         val preview = PhysicsEngine.computeAimPreview(state.room, angleRad)
         val bucket = angleBucket(angleRad)
         val aimTick = bucket != phase.lastTickBucket
@@ -381,5 +425,24 @@ object GameReducer {
     private fun angleBucket(angleRad: Float): Int {
         val deg = ((Math.toDegrees(angleRad.toDouble()) % 360.0) + 360.0) % 360.0
         return floor(deg / AIM_TICK_DEGREES).toInt()
+    }
+
+    private fun shortestAngleDelta(from: Float, to: Float): Float {
+        var delta = (to - from).toDouble()
+        while (delta > PI) delta -= 2.0 * PI
+        while (delta < -PI) delta += 2.0 * PI
+        return delta.toFloat()
+    }
+
+    private fun wrapAngleRad(rad: Float): Float {
+        var wrapped = rad.toDouble()
+        while (wrapped > PI) wrapped -= 2.0 * PI
+        while (wrapped <= -PI) wrapped += 2.0 * PI
+        return wrapped.toFloat()
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 }
