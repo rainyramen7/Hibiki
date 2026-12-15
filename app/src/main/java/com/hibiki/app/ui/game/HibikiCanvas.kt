@@ -906,40 +906,51 @@ private fun DrawScope.drawToggleWall(
     val scale = viewport.scale
 
     if (isSolid) {
+        // Switch-linked solid barrier: unmistakably colored in switch indigo-teal (not black ink)
         drawLine(
-            color = palette.ink,
+            color = palette.switchAccent.copy(alpha = 0.22f),
             start = a,
             end = b,
-            strokeWidth = 10f * scale,
+            strokeWidth = 15f * scale,
             cap = StrokeCap.Round,
         )
         drawLine(
             color = palette.switchAccent,
             start = a,
             end = b,
-            strokeWidth = 3.2f * scale,
+            strokeWidth = 8.5f * scale,
             cap = StrokeCap.Round,
         )
-        drawCircle(color = palette.switchAccent, radius = 5f * scale, center = a)
-        drawCircle(color = palette.switchAccent, radius = 5f * scale, center = b)
-    } else {
-        drawDashedLine(
-            color = palette.switchAccent.copy(alpha = 0.62f),
+        drawLine(
+            color = palette.playfield.copy(alpha = 0.45f),
             start = a,
             end = b,
-            strokeWidth = 3.2f * scale,
-            dashLengthPx = 12f * scale,
-            gapLengthPx = 12f * scale,
+            strokeWidth = 2.4f * scale,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(color = palette.switchAccent, radius = 6.5f * scale, center = a)
+        drawCircle(color = palette.switchAccent, radius = 6.5f * scale, center = b)
+        drawCircle(color = palette.playfield, radius = 2.6f * scale, center = a)
+        drawCircle(color = palette.playfield, radius = 2.6f * scale, center = b)
+    } else {
+        // Open pass-through state: airy translucent dashes + hollow end rings
+        drawDashedLine(
+            color = palette.switchAccent.copy(alpha = 0.46f),
+            start = a,
+            end = b,
+            strokeWidth = 3.0f * scale,
+            dashLengthPx = 10f * scale,
+            gapLengthPx = 16f * scale,
         )
         drawCircle(
-            color = palette.switchAccent.copy(alpha = 0.68f),
-            radius = 5f * scale,
+            color = palette.switchAccent.copy(alpha = 0.65f),
+            radius = 5.5f * scale,
             center = a,
             style = cache.openToggleCapStroke,
         )
         drawCircle(
-            color = palette.switchAccent.copy(alpha = 0.68f),
-            radius = 5f * scale,
+            color = palette.switchAccent.copy(alpha = 0.65f),
+            radius = 5.5f * scale,
             center = b,
             style = cache.openToggleCapStroke,
         )
@@ -962,31 +973,55 @@ private fun DrawScope.drawBambooGate(
     val aScreen = viewport.toScreen(gate.a)
     val bScreen = viewport.toScreen(gate.b)
 
-    // Solid rebound backing along the pass-side face (blocks return travel)
-    val backOffset = Offset(passDir.x * 4f * scale, passDir.y * 4f * scale)
+    // Soft translucent jade-bamboo energy band so the one-way gate immediately reads as pass-through
     drawLine(
-        color = palette.ink.copy(alpha = 0.82f),
-        start = aScreen + backOffset,
-        end = bScreen + backOffset,
-        strokeWidth = 4.2f * scale,
-        cap = StrokeCap.Round,
-    )
-
-    // Main muted bamboo rail
-    drawLine(
-        color = palette.bambooGate,
+        color = palette.bambooGate.copy(alpha = 0.18f),
         start = aScreen,
         end = bScreen,
-        strokeWidth = 5.5f * scale,
+        strokeWidth = 14f * scale,
         cap = StrokeCap.Round,
     )
 
-    // Directional chevrons drawn as GPU-batched round-cap line pairs (no Skia SW Path Mask)
+    // Slotted translucent jade rail (clearly distinct from solid charcoal ink walls)
+    drawDashedLine(
+        color = palette.bambooGate.copy(alpha = 0.90f),
+        start = aScreen,
+        end = bScreen,
+        strokeWidth = 4.6f * scale,
+        dashLengthPx = 14f * scale,
+        gapLengthPx = 10f * scale,
+    )
+
+    // Subtle thin rebound edge offset slightly on the exit side (blocks return travel)
+    val reboundOffset = Offset(passDir.x * 5.5f * scale, passDir.y * 5.5f * scale)
+    drawLine(
+        color = palette.bambooGate.copy(alpha = 0.38f),
+        start = aScreen + reboundOffset,
+        end = bScreen + reboundOffset,
+        strokeWidth = 2.0f * scale,
+        cap = StrokeCap.Round,
+    )
+
+    // Hollow bamboo gate posts at endpoints
+    drawCircle(
+        color = palette.bambooGate,
+        radius = 5.5f * scale,
+        center = aScreen,
+        style = cache.openToggleCapStroke,
+    )
+    drawCircle(
+        color = palette.bambooGate,
+        radius = 5.5f * scale,
+        center = bScreen,
+        style = cache.openToggleCapStroke,
+    )
+
+    // Bold floating directional chevrons showing allowed pass-through direction
     val chevronCount = if (segLen >= 340f) 3 else 2
-    val wing = 11f * scale
-    val tipAdvance = 12f * scale
-    val baseRetreat = -3f * scale
-    val chevronWidth = 2.6f * scale
+    val wing = 14f * scale
+    val baseAdvance = 9f * scale
+    val tipAdvance = 23f * scale
+    val chevronWidth = 3.4f * scale
     val segX = gate.b.x - gate.a.x
     val segY = gate.b.y - gate.a.y
 
@@ -996,12 +1031,12 @@ private fun DrawScope.drawBambooGate(
         val cy = viewport.offsetY + (gate.a.y + segY * frac) * scale
         val tip = Offset(cx + passDir.x * tipAdvance, cy + passDir.y * tipAdvance)
         val left = Offset(
-            cx + passDir.x * baseRetreat - tangent.x * wing,
-            cy + passDir.y * baseRetreat - tangent.y * wing,
+            cx + passDir.x * baseAdvance - tangent.x * wing,
+            cy + passDir.y * baseAdvance - tangent.y * wing,
         )
         val right = Offset(
-            cx + passDir.x * baseRetreat + tangent.x * wing,
-            cy + passDir.y * baseRetreat + tangent.y * wing,
+            cx + passDir.x * baseAdvance + tangent.x * wing,
+            cy + passDir.y * baseAdvance + tangent.y * wing,
         )
 
         drawLine(

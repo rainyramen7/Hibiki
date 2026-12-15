@@ -62,11 +62,11 @@ val WashiPalette = HibikiPalette(
     vermilion = p3Color(0xC84B31),
     chimeBrass = p3Color(0xB68B4C),
     chimeLitGold = p3Color(0xD9A441),
-    ghost = Color(0xFFACA396),
-    bambooGate = Color(0xFF6B7B58),
+    ghost = Color(0xFF9C9386),
+    bambooGate = Color(0xFF2E9663),
     portalIndigo = Color(0xFF39567A),
     portalVermilion = p3Color(0xB94B39),
-    switchAccent = Color(0xFF4F6980),
+    switchAccent = Color(0xFF267A9E),
 )
 
 val SumiPalette = HibikiPalette(
@@ -82,11 +82,11 @@ val SumiPalette = HibikiPalette(
     vermilion = p3Color(0xE85D3F),
     chimeBrass = p3Color(0xC9A25B),
     chimeLitGold = p3Color(0xF5CF7B),
-    ghost = Color(0xFF58524A),
-    bambooGate = Color(0xFF8AA072),
+    ghost = Color(0xFF7A7268),
+    bambooGate = Color(0xFF5AD193),
     portalIndigo = Color(0xFF6E97C8),
     portalVermilion = p3Color(0xDF6E54),
-    switchAccent = Color(0xFF7D9BB5),
+    switchAccent = Color(0xFF55BBE4),
 )
 
 val LocalHibikiPalette = compositionLocalOf { WashiPalette }
