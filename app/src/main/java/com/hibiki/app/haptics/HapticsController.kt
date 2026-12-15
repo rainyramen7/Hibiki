@@ -27,6 +27,12 @@ interface HapticsController {
  */
 class AndroidHapticsController(context: Context) : HapticsController {
 
+    private data class EnvelopePoint(
+        val intensity: Float,
+        val sharpness: Float,
+        val durationMs: Long,
+    )
+
     private val vibrator: Vibrator? = resolveVibrator(context.applicationContext)
 
     @Volatile
@@ -56,7 +62,7 @@ class AndroidHapticsController(context: Context) : HapticsController {
 
         val effect = when {
             Build.VERSION.SDK_INT >= 36 && vib.areEnvelopeEffectsSupported() ->
-                buildEnvelopeEffect(event)
+                buildEnvelopeEffect(vib, event)
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
                 buildCompositionOrFallback(vib, event)
             else ->
@@ -67,70 +73,86 @@ class AndroidHapticsController(context: Context) : HapticsController {
     }
 
     @RequiresApi(36)
-    private fun buildEnvelopeEffect(event: PhysicsEvent): VibrationEffect? {
-        return when (event) {
+    private fun buildEnvelopeEffect(vib: Vibrator, event: PhysicsEvent): VibrationEffect? {
+        val points = when (event) {
             is PhysicsEvent.WallBounce ->
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.35f)
-                    .addControlPoint(0.45f, 0.30f, 12L)
-                    .addControlPoint(0.0f, 0.15f, 18L)
-                    .build()
+                0.35f to listOf(
+                    EnvelopePoint(0.45f, 0.30f, 20L),
+                    EnvelopePoint(0.0f, 0.15f, 20L),
+                )
 
             is PhysicsEvent.StoneBounce ->
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.20f)
-                    .addControlPoint(0.70f, 0.25f, 15L)
-                    .addControlPoint(0.0f, 0.10f, 25L)
-                    .build()
+                0.20f to listOf(
+                    EnvelopePoint(0.70f, 0.25f, 20L),
+                    EnvelopePoint(0.0f, 0.10f, 25L),
+                )
 
             is PhysicsEvent.GatePass ->
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.65f)
-                    .addControlPoint(0.25f, 0.70f, 10L)
-                    .addControlPoint(0.0f, 0.40f, 12L)
-                    .build()
+                0.65f to listOf(
+                    EnvelopePoint(0.25f, 0.70f, 20L),
+                    EnvelopePoint(0.0f, 0.40f, 20L),
+                )
 
             is PhysicsEvent.GateBounce ->
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.75f)
-                    .addControlPoint(0.60f, 0.80f, 12L)
-                    .addControlPoint(0.0f, 0.45f, 16L)
-                    .build()
+                0.75f to listOf(
+                    EnvelopePoint(0.60f, 0.80f, 20L),
+                    EnvelopePoint(0.0f, 0.45f, 20L),
+                )
 
             is PhysicsEvent.SwitchTriggered ->
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.85f)
-                    .addControlPoint(0.65f, 0.90f, 14L)
-                    .addControlPoint(0.0f, 0.50f, 18L)
-                    .build()
+                0.85f to listOf(
+                    EnvelopePoint(0.65f, 0.90f, 20L),
+                    EnvelopePoint(0.0f, 0.50f, 20L),
+                )
 
             is PhysicsEvent.PortalWarp ->
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.25f)
-                    .addControlPoint(0.35f, 0.45f, 25L)
-                    .addControlPoint(0.70f, 0.85f, 35L)
-                    .addControlPoint(0.0f, 0.50f, 30L)
-                    .build()
+                0.25f to listOf(
+                    EnvelopePoint(0.35f, 0.45f, 25L),
+                    EnvelopePoint(0.70f, 0.85f, 35L),
+                    EnvelopePoint(0.0f, 0.50f, 30L),
+                )
 
             is PhysicsEvent.ChimeHit ->
-                VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.90f)
-                    .addControlPoint(0.80f, 0.85f, 14L)
-                    .addControlPoint(0.25f, 0.45f, 28L)
-                    .addControlPoint(0.0f, 0.20f, 32L)
-                    .build()
+                0.90f to listOf(
+                    EnvelopePoint(0.80f, 0.85f, 20L),
+                    EnvelopePoint(0.25f, 0.45f, 28L),
+                    EnvelopePoint(0.0f, 0.20f, 32L),
+                )
 
             is PhysicsEvent.ShotEnded ->
                 if (event.cleared) {
-                    VibrationEffect.BasicEnvelopeBuilder()
-                        .setInitialSharpness(0.30f)
-                        .addControlPoint(0.55f, 0.50f, 40L)
-                        .addControlPoint(0.85f, 0.75f, 60L)
-                        .addControlPoint(0.0f, 0.25f, 80L)
-                        .build()
+                    0.30f to listOf(
+                        EnvelopePoint(0.55f, 0.50f, 40L),
+                        EnvelopePoint(0.85f, 0.75f, 60L),
+                        EnvelopePoint(0.0f, 0.25f, 80L),
+                    )
                 } else {
-                    null
+                    return null
                 }
+        }
+
+        val (initialSharpness, controlPoints) = points
+        val info = vib.envelopeEffectInfo
+        val minPointMs = maxOf(20L, info.minControlPointDurationMillis)
+        val maxPointMs = info.maxControlPointDurationMillis
+            .takeIf { it >= minPointMs }
+            ?: Long.MAX_VALUE
+
+        return try {
+            val builder = VibrationEffect.BasicEnvelopeBuilder()
+                .setInitialSharpness(initialSharpness)
+            for (pt in controlPoints) {
+                builder.addControlPoint(
+                    pt.intensity,
+                    pt.sharpness,
+                    pt.durationMs.coerceIn(minPointMs, maxPointMs),
+                )
+            }
+            builder.build()
+        } catch (_: IllegalArgumentException) {
+            buildCompositionOrFallback(vib, event)
+        } catch (_: IllegalStateException) {
+            buildCompositionOrFallback(vib, event)
         }
     }
 

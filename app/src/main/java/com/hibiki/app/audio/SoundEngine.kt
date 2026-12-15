@@ -45,6 +45,7 @@ class SoundEngine(context: Context) : SoundPlayer {
 
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val poolLock = Any()
     private val released = AtomicBoolean(false)
 
     private val soundPool: SoundPool = SoundPool.Builder()
@@ -105,11 +106,13 @@ class SoundEngine(context: Context) : SoundPlayer {
     }
 
     override fun release() {
-        if (released.compareAndSet(false, true)) {
-            scope.cancel()
-            loadedIds.clear()
-            effectSoundIds.clear()
-            soundPool.release()
+        synchronized(poolLock) {
+            if (released.compareAndSet(false, true)) {
+                scope.cancel()
+                loadedIds.clear()
+                effectSoundIds.clear()
+                soundPool.release()
+            }
         }
     }
 
@@ -122,7 +125,8 @@ class SoundEngine(context: Context) : SoundPlayer {
             val wavFile = ensureWavFile(cacheDir, "${SYNTH_VERSION}_bell_$index.wav") {
                 ChimeSynth.encodeWav(ChimeSynth.synthesizeBellPcm(freqHz))
             }
-            if (!released.get()) {
+            synchronized(poolLock) {
+                if (released.get()) return
                 bellSoundIds.set(index, soundPool.load(wavFile.absolutePath, 1))
             }
         }
@@ -140,7 +144,8 @@ class SoundEngine(context: Context) : SoundPlayer {
             val wavFile = ensureWavFile(cacheDir, "${SYNTH_VERSION}_${key.name.lowercase()}.wav") {
                 ChimeSynth.encodeWav(synthesize())
             }
-            if (!released.get()) {
+            synchronized(poolLock) {
+                if (released.get()) return
                 effectSoundIds[key] = soundPool.load(wavFile.absolutePath, 1)
             }
         }
@@ -151,10 +156,15 @@ class SoundEngine(context: Context) : SoundPlayer {
         if (target.exists() && target.length() > 44L) {
             return target
         }
-        val tmp = File(dir, "$fileName.tmp")
-        tmp.writeBytes(produceWav())
-        if (!tmp.renameTo(target)) {
-            target.writeBytes(tmp.readBytes())
+        val tmp = File.createTempFile("$fileName.", ".tmp", dir)
+        try {
+            tmp.writeBytes(produceWav())
+            if (!tmp.renameTo(target)) {
+                if (!target.exists() || target.length() <= 44L) {
+                    target.writeBytes(tmp.readBytes())
+                }
+            }
+        } finally {
             tmp.delete()
         }
         return target
@@ -166,15 +176,20 @@ class SoundEngine(context: Context) : SoundPlayer {
     }
 
     private fun playLoaded(soundId: Int, xNorm: Float, gain: Float, rate: Float = 1.0f) {
-        if (soundId <= 0 || loadedIds[soundId] != true || released.get()) return
+        if (soundId <= 0 || loadedIds[soundId] != true) return
         val (leftPan, rightPan) = ChimeSynth.stereoPanVolumes(xNorm)
-        soundPool.play(
-            soundId,
-            (leftPan * gain).coerceIn(0f, 1f),
-            (rightPan * gain).coerceIn(0f, 1f),
-            /* priority = */ 1,
-            /* loop = */ 0,
-            rate,
-        )
+        val left = (leftPan * gain).coerceIn(0f, 1f)
+        val right = (rightPan * gain).coerceIn(0f, 1f)
+        synchronized(poolLock) {
+            if (released.get()) return
+            soundPool.play(
+                soundId,
+                left,
+                right,
+                /* priority = */ 1,
+                /* loop = */ 0,
+                rate,
+            )
+        }
     }
 }
