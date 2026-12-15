@@ -36,7 +36,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +61,7 @@ import com.hibiki.app.data.ProgressStore
 import com.hibiki.app.data.ThemeMode
 import com.hibiki.app.haptics.AndroidHapticsController
 import com.hibiki.app.levels.RoomCatalog
+import com.hibiki.app.physics.PhysicsEvent
 import com.hibiki.app.sensors.TiltTracker
 import com.hibiki.app.ui.components.ChapterSheet
 import com.hibiki.app.ui.game.GameReducer
@@ -85,11 +85,12 @@ fun HibikiApp() {
     val tiltTracker = remember(context) { TiltTracker(context) }
 
     val progressOrNull by progressStore.progress.collectAsState(initial = null)
-    val tilt by tiltTracker.tilt.collectAsState()
+    val tiltState = tiltTracker.tilt.collectAsState()
 
     val gameStateHolder = remember { mutableStateOf<GameUiState?>(null) }
     var showChapterSheet by remember { mutableStateOf(false) }
-    var showAllClearedBanner by remember { mutableStateOf(false) }
+    var showCompletionBanner by remember { mutableStateOf(false) }
+    var completionBannerText by remember { mutableStateOf("All 50 Rooms Resonated") }
 
     DisposableEffect(lifecycleOwner, tiltTracker) {
         val observer = LifecycleEventObserver { _, event ->
@@ -134,8 +135,11 @@ fun HibikiApp() {
         }
         for (event in result.events) {
             soundEngine.playEvent(event)
-            haptics.onEvent(event)
         }
+        result.events
+            .filter { hapticPriority(it) > 0 }
+            .maxByOrNull(::hapticPriority)
+            ?.let(haptics::onEvent)
         result.roomClearedId?.let { clearedId ->
             scope.launch {
                 progressStore.markRoomCleared(clearedId)
@@ -145,14 +149,21 @@ fun HibikiApp() {
             val nextId = RoomCatalog.nextRoomId(result.state.room.id)
             if (nextId != null) {
                 gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(nextId))
-                showAllClearedBanner = false
+                showCompletionBanner = false
                 scope.launch {
                     progressStore.setCurrentRoom(nextId)
                 }
             } else {
                 // Room 50 cleared: settle cleanly into Idle so LTPO frame loop pauses and banner stays serene.
+                val totalCleared = (progressOrNull?.clearedRoomIds.orEmpty() + result.state.room.id).size
+                val totalRooms = RoomCatalog.rooms.size
+                completionBannerText = if (totalCleared >= totalRooms) {
+                    "All 50 Rooms Resonated"
+                } else {
+                    "Room 50 Cleared · $totalCleared / $totalRooms"
+                }
                 gameStateHolder.value = GameReducer.loadRoom(result.state.room)
-                showAllClearedBanner = true
+                showCompletionBanner = true
             }
         }
     }
@@ -160,13 +171,12 @@ fun HibikiApp() {
     HibikiTheme(themeMode = progressOrNull?.themeMode ?: ThemeMode.SYSTEM) {
         val palette = LocalHibikiPalette.current
         val view = LocalView.current
-        if (!view.isInEditMode) {
-            SideEffect {
-                val window = view.context.findActivity()?.window ?: return@SideEffect
-                val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !palette.isDark
-                controller.isAppearanceLightNavigationBars = !palette.isDark
-            }
+        LaunchedEffect(view, palette.isDark) {
+            if (view.isInEditMode) return@LaunchedEffect
+            val window = view.context.findActivity()?.window ?: return@LaunchedEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !palette.isDark
+            controller.isAppearanceLightNavigationBars = !palette.isDark
         }
 
         val progress = progressOrNull
@@ -183,12 +193,13 @@ fun HibikiApp() {
         Box(modifier = Modifier.fillMaxSize()) {
             HibikiCanvas(
                 state = activeState,
-                tilt = tilt,
+                tiltProvider = remember(tiltState) { { tiltState.value } },
+                paused = showChapterSheet,
                 onDragStart = { pt ->
                     val beforeRoomId = gameStateHolder.value?.room?.id
                     applyReduce { GameReducer.onDragStart(it, pt) }
                     if (gameStateHolder.value?.phase is PlayPhase.Aiming) {
-                        showAllClearedBanner = false
+                        showCompletionBanner = false
                         if (beforeRoomId == 1 && !progress.hasShownAimHint) {
                             scope.launch {
                                 progressStore.markAimHintShown()
@@ -298,7 +309,7 @@ fun HibikiApp() {
 
             // Whisper-quiet first-time Room 1 hint
             AnimatedVisibility(
-                visible = activeState.room.id == 1 && !progress.hasShownAimHint && !showAllClearedBanner,
+                visible = activeState.room.id == 1 && !progress.hasShownAimHint && !showCompletionBanner,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -321,7 +332,7 @@ fun HibikiApp() {
 
             // Serene completion banner when Room 50 is cleared
             AnimatedVisibility(
-                visible = showAllClearedBanner,
+                visible = showCompletionBanner,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -350,7 +361,7 @@ fun HibikiApp() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "All 50 Rooms Resonated",
+                            text = completionBannerText,
                             fontFamily = FontFamily.Serif,
                             fontSize = 14.sp,
                             color = palette.ink,
@@ -377,7 +388,7 @@ fun HibikiApp() {
                 hapticsEnabled = progress.hapticsEnabled,
                 onSelectRoom = { roomId ->
                     gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(roomId))
-                    showAllClearedBanner = false
+                    showCompletionBanner = false
                     showChapterSheet = false
                     scope.launch {
                         progressStore.setCurrentRoom(roomId)
@@ -391,7 +402,7 @@ fun HibikiApp() {
                 },
                 onResetProgress = {
                     gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(1))
-                    showAllClearedBanner = false
+                    showCompletionBanner = false
                     showChapterSheet = false
                     scope.launch {
                         progressStore.resetProgress()
@@ -401,6 +412,17 @@ fun HibikiApp() {
             )
         }
     }
+}
+
+private fun hapticPriority(event: PhysicsEvent): Int = when (event) {
+    is PhysicsEvent.ShotEnded -> if (event.cleared) 8 else -1
+    is PhysicsEvent.ChimeHit -> 7
+    is PhysicsEvent.PortalWarp -> 6
+    is PhysicsEvent.SwitchTriggered -> 5
+    is PhysicsEvent.StoneBounce -> 4
+    is PhysicsEvent.WallBounce -> 3
+    is PhysicsEvent.GateBounce -> 2
+    is PhysicsEvent.GatePass -> 1
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

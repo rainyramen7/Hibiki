@@ -44,6 +44,11 @@ class AndroidHapticsController(context: Context) : HapticsController {
         if (!vib.hasVibrator()) return
 
         val effect = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK) ->
+                VibrationEffect.startComposition()
+                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.25f)
+                    .compose()
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) ->
                 VibrationEffect.startComposition()

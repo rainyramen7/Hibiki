@@ -277,7 +277,7 @@ private fun ChapterRow(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .height(42.dp)
                         .clip(CircleShape)
                         .semantics {
                             contentDescription = "Room $roomLabel, $statusLabel"

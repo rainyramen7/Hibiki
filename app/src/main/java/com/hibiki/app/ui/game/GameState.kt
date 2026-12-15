@@ -106,7 +106,7 @@ object GameReducer {
 
     fun onDragMove(state: GameUiState, pointPx: Vec2, cancelRadiusPx: Float): ReduceResult {
         val phase = state.phase as? PlayPhase.Aiming ?: return ReduceResult(state)
-        if (!pointPx.x.isFinite() || !pointPx.y.isFinite()) {
+        if (!pointPx.x.isFinite() || !pointPx.y.isFinite() || !cancelRadiusPx.isFinite()) {
             return ReduceResult(state)
         }
 
@@ -167,7 +167,7 @@ object GameReducer {
     }
 
     fun onFrame(state: GameUiState, dtSec: Float): ReduceResult {
-        if (dtSec.isNaN() || dtSec <= 0f) {
+        if (!dtSec.isFinite() || dtSec <= 0f) {
             return ReduceResult(state)
         }
         val dt = dtSec.coerceIn(0f, MAX_DT_SEC)

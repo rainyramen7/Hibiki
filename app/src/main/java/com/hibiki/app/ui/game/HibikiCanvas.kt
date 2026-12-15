@@ -86,12 +86,13 @@ private class CanvasDrawCache {
 @Composable
 fun HibikiCanvas(
     state: GameUiState,
-    tilt: Vec2,
+    tiltProvider: () -> Vec2,
     onDragStart: (Vec2) -> Unit,
     onDragMove: (Vec2, Float) -> Unit,
     onDragEnd: () -> Unit,
     onFrame: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    paused: Boolean = false,
 ) {
     val palette = LocalHibikiPalette.current
     val density = LocalDensity.current
@@ -117,8 +118,8 @@ fun HibikiCanvas(
     val drawCache = remember { CanvasDrawCache() }
 
     // LTPO 120Hz frame pacing: runs ONLY while aiming, in flight, resetting, clearing, or rippling.
-    LaunchedEffect(state.isAnimationActive) {
-        if (!state.isAnimationActive) return@LaunchedEffect
+    LaunchedEffect(state.isAnimationActive && !paused) {
+        if (!state.isAnimationActive || paused) return@LaunchedEffect
         var lastFrameNanos = withFrameNanos { it }
         while (isActive) {
             withFrameNanos { frameNanos ->
@@ -175,6 +176,7 @@ fun HibikiCanvas(
     ) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
 
+        val tilt = tiltProvider()
         val viewport = computeViewport(
             canvasSize = size,
             safeLeftPx = safeLeftPx,
@@ -386,6 +388,7 @@ private fun DrawScope.computeViewport(
     val horizontalPad = 16.dp.toPx()
     val topPad = max(safeTopPx + 56.dp.toPx(), canvasSize.height * 0.085f)
     val bottomPad = min(safeBottomPx + 84.dp.toPx(), canvasSize.height * 0.18f)
+        .coerceAtLeast(safeBottomPx + 8.dp.toPx())
 
     val availW = (canvasSize.width - safeLeftPx - safeRightPx - horizontalPad * 2f).coerceAtLeast(1f)
     val availH = (canvasSize.height - topPad - bottomPad).coerceAtLeast(1f)
@@ -849,7 +852,7 @@ private fun DrawScope.drawStoneBumper(
         brush = Brush.radialGradient(
             colors = listOf(sheenColor, Color.Transparent),
             center = sheenCenter,
-            radius = r * 1.25f,
+            radius = (r * 1.25f).coerceAtLeast(0.5f),
         ),
         radius = r,
         center = center,
@@ -885,7 +888,7 @@ private fun DrawScope.drawChimeRing(
                     Color.Transparent,
                 ),
                 center = center,
-                radius = r * 1.9f,
+                radius = (r * 1.9f).coerceAtLeast(0.5f),
             ),
             radius = r * 1.9f,
             center = center,
@@ -909,7 +912,7 @@ private fun DrawScope.drawChimeRing(
     val brassBrush = Brush.radialGradient(
         colors = listOf(highlight, baseColor, baseColor.copy(alpha = 0.86f)),
         center = sheenCenter,
-        radius = r * 1.45f,
+        radius = (r * 1.45f).coerceAtLeast(0.5f),
     )
 
     drawCircle(
