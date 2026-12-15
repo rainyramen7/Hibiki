@@ -67,6 +67,7 @@ import com.hibiki.app.ui.game.PlayPhase
 import com.hibiki.app.ui.game.ReduceResult
 import com.hibiki.app.ui.theme.HibikiTheme
 import com.hibiki.app.ui.theme.LocalHibikiPalette
+import com.hibiki.app.ui.theme.toggledThemeMode
 import kotlinx.coroutines.launch
 
 @Composable
@@ -82,6 +83,14 @@ fun HibikiApp() {
 
     val progressOrNull by progressStore.progress.collectAsState(initial = null)
     val tiltState = tiltTracker.tilt.collectAsState()
+    var optimisticThemeMode by remember { mutableStateOf<ThemeMode?>(null) }
+
+    LaunchedEffect(progressOrNull?.themeMode) {
+        val persisted = progressOrNull?.themeMode ?: return@LaunchedEffect
+        if (optimisticThemeMode == persisted) {
+            optimisticThemeMode = null
+        }
+    }
 
     val gameStateHolder = remember { mutableStateOf<GameUiState?>(null) }
     var showChapterSheet by remember { mutableStateOf(false) }
@@ -191,7 +200,8 @@ fun HibikiApp() {
         }
     }
 
-    HibikiTheme(themeMode = progressOrNull?.themeMode ?: ThemeMode.SYSTEM) {
+    val activeThemeMode = optimisticThemeMode ?: progressOrNull?.themeMode ?: ThemeMode.SYSTEM
+    HibikiTheme(themeMode = activeThemeMode) {
         val palette = LocalHibikiPalette.current
         val view = LocalView.current
         LaunchedEffect(view, palette.isDark) {
@@ -301,23 +311,20 @@ fun HibikiApp() {
                         )
                     }
 
-                    val nextTheme = when (progress.themeMode) {
-                        ThemeMode.SYSTEM -> ThemeMode.WASHI
-                        ThemeMode.WASHI -> ThemeMode.SUMI
-                        ThemeMode.SUMI -> ThemeMode.SYSTEM
+                    val themeIcon = if (palette.isDark) {
+                        HibikiIcons.LightMode
+                    } else {
+                        HibikiIcons.DarkMode
                     }
-                    val themeIcon = when (progress.themeMode) {
-                        ThemeMode.SYSTEM -> HibikiIcons.BrightnessAuto
-                        ThemeMode.WASHI -> HibikiIcons.LightMode
-                        ThemeMode.SUMI -> HibikiIcons.DarkMode
-                    }
-                    val themeDescription = when (progress.themeMode) {
-                        ThemeMode.SYSTEM -> "Theme: System default, switch to Washi light"
-                        ThemeMode.WASHI -> "Theme: Washi light, switch to Sumi dark"
-                        ThemeMode.SUMI -> "Theme: Sumi dark, switch to System default"
+                    val themeDescription = if (palette.isDark) {
+                        "Theme: Sumi dark, switch to Washi light"
+                    } else {
+                        "Theme: Washi light, switch to Sumi dark"
                     }
                     IconButton(
                         onClick = {
+                            val nextTheme = toggledThemeMode(isCurrentlyDark = palette.isDark)
+                            optimisticThemeMode = nextTheme
                             scope.launch { progressStore.setThemeMode(nextTheme) }
                         },
                     ) {

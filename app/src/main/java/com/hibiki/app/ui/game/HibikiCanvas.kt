@@ -138,6 +138,7 @@ private class CanvasDrawCache {
     private var stoneSheenCount: Int = 0
 
     private var lastPaperLayer: GraphicsLayer? = null
+    private var lastPaperShader: RuntimeShader? = null
     private var lastPaperWidth: Int = -1
     private var lastPaperHeight: Int = -1
     private var lastPlayLeft: Float = -1f
@@ -277,6 +278,7 @@ private class CanvasDrawCache {
         val widthPx = drawScope.size.width.roundToInt().coerceAtLeast(1)
         val heightPx = drawScope.size.height.roundToInt().coerceAtLeast(1)
         val dirty = lastPaperLayer !== paperLayer ||
+            lastPaperShader !== paperShader ||
             widthPx != lastPaperWidth ||
             heightPx != lastPaperHeight ||
             playTopLeft.x != lastPlayLeft ||
@@ -327,6 +329,7 @@ private class CanvasDrawCache {
         }
 
         lastPaperLayer = paperLayer
+        lastPaperShader = paperShader
         lastPaperWidth = widthPx
         lastPaperHeight = heightPx
         lastPlayLeft = playTopLeft.x
@@ -366,7 +369,9 @@ fun HibikiCanvas(
     val currentCancelRadiusPx by rememberUpdatedState(cancelRadiusPx)
     val currentOnFrame by rememberUpdatedState(onFrame)
 
-    val paperShader = remember { HibikiShaders.createPaperInkShader() }
+    // Key paperShader/paperBrush on palette so Compose's GraphicsLayer fillPaint always sees a new
+    // Shader reference and calls android.graphics.Paint.setShader(...) with the updated native SkShader.
+    val paperShader = remember(palette) { HibikiShaders.createPaperInkShader() }
     val paperBrush = remember(paperShader) { paperShader?.let(::ShaderBrush) }
     val paperLayer = rememberGraphicsLayer()
     val rippleShader = remember { HibikiShaders.createRippleShader() }

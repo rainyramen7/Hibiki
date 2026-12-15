@@ -98,6 +98,14 @@ fun isDarkPalette(themeMode: ThemeMode): Boolean = when (themeMode) {
     ThemeMode.SUMI -> true
 }
 
+/**
+ * Resolves the next explicit [ThemeMode] when the user taps the light/dark switcher,
+ * guaranteeing every tap visibly flips between Washi light and Sumi dark (no silent
+ * no-op transitions through [ThemeMode.SYSTEM]).
+ */
+fun toggledThemeMode(isCurrentlyDark: Boolean): ThemeMode =
+    if (isCurrentlyDark) ThemeMode.WASHI else ThemeMode.SUMI
+
 @Composable
 fun HibikiTheme(
     themeMode: ThemeMode,
