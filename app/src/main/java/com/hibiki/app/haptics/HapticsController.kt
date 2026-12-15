@@ -24,119 +24,122 @@ interface HapticsController {
  *   `VibrationEffect.BasicEnvelopeBuilder` for sculpted frequency/sharpness envelopes.
  * - API 30–35: uses `VibrationEffect.Composition` primitives when supported by hardware.
  * - API 26–29 (and fallback): uses `VibrationEffect.createOneShot`.
+ *
+ * All [VibrationEffect] and [VibrationAttributes] instances are pre-built once at initialization
+ * so 120Hz impacts and 3° aim ticks allocate zero objects at runtime.
  */
 class AndroidHapticsController(context: Context) : HapticsController {
 
-    private data class EnvelopePoint(
-        val intensity: Float,
-        val sharpness: Float,
-        val durationMs: Long,
-    )
-
     private val vibrator: Vibrator? = resolveVibrator(context.applicationContext)
+    private val hasVibrator: Boolean = vibrator?.hasVibrator() == true
+
+    private val touchAttributes: Any? =
+        if (hasVibrator && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Api33Haptics.createTouchAttributes()
+        } else {
+            null
+        }
+
+    private val aimTickEffect: VibrationEffect?
+    private val wallEffect: VibrationEffect?
+    private val stoneEffect: VibrationEffect?
+    private val gatePassEffect: VibrationEffect?
+    private val gateBounceEffect: VibrationEffect?
+    private val switchEffect: VibrationEffect?
+    private val portalEffect: VibrationEffect?
+    private val chimeEffect: VibrationEffect?
+    private val clearEffect: VibrationEffect?
 
     @Volatile
     override var enabled: Boolean = true
 
-    override fun onAimTick() {
-        if (!enabled) return
-        val vib = vibrator ?: return
-        if (!vib.hasVibrator()) return
-
-        val effect = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK) ->
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.25f)
-                    .compose()
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) ->
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.25f)
-                    .compose()
-            else ->
-                VibrationEffect.createOneShot(8L, 45)
+    init {
+        val vib = vibrator
+        if (!hasVibrator || vib == null) {
+            aimTickEffect = null
+            wallEffect = null
+            stoneEffect = null
+            gatePassEffect = null
+            gateBounceEffect = null
+            switchEffect = null
+            portalEffect = null
+            chimeEffect = null
+            clearEffect = null
+        } else {
+            aimTickEffect = buildAimTickEffect(vib)
+            wallEffect = buildEventEffect(vib, EventKind.WALL)
+            stoneEffect = buildEventEffect(vib, EventKind.STONE)
+            gatePassEffect = buildEventEffect(vib, EventKind.GATE_PASS)
+            gateBounceEffect = buildEventEffect(vib, EventKind.GATE_BOUNCE)
+            switchEffect = buildEventEffect(vib, EventKind.SWITCH)
+            portalEffect = buildEventEffect(vib, EventKind.PORTAL)
+            chimeEffect = buildEventEffect(vib, EventKind.CHIME)
+            clearEffect = buildEventEffect(vib, EventKind.CLEAR)
         }
+    }
+
+    override fun onAimTick() {
+        if (!enabled || !hasVibrator) return
+        val vib = vibrator ?: return
+        val effect = aimTickEffect ?: return
         dispatch(vib, effect)
     }
 
     override fun onEvent(event: PhysicsEvent) {
-        if (!enabled) return
+        if (!enabled || !hasVibrator) return
         val vib = vibrator ?: return
-        if (!vib.hasVibrator()) return
-
-        val effect = when {
-            Build.VERSION.SDK_INT >= 36 && vib.areEnvelopeEffectsSupported() ->
-                buildEnvelopeEffect(vib, event)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
-                buildCompositionOrFallback(vib, event)
-            else ->
-                buildOneShotEffect(event)
+        val effect = when (event) {
+            is PhysicsEvent.WallBounce -> wallEffect
+            is PhysicsEvent.StoneBounce -> stoneEffect
+            is PhysicsEvent.GatePass -> gatePassEffect
+            is PhysicsEvent.GateBounce -> gateBounceEffect
+            is PhysicsEvent.SwitchTriggered -> switchEffect
+            is PhysicsEvent.PortalWarp -> portalEffect
+            is PhysicsEvent.ChimeHit -> chimeEffect
+            is PhysicsEvent.ShotEnded -> if (event.cleared) clearEffect else null
         } ?: return
-
         dispatch(vib, effect)
     }
 
+    private enum class EventKind {
+        WALL,
+        STONE,
+        GATE_PASS,
+        GATE_BOUNCE,
+        SWITCH,
+        PORTAL,
+        CHIME,
+        CLEAR,
+    }
+
+    private fun buildAimTickEffect(vib: Vibrator): VibrationEffect = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK) ->
+            VibrationEffect.startComposition()
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.25f)
+                .compose()
+
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) ->
+            VibrationEffect.startComposition()
+                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.25f)
+                .compose()
+
+        else ->
+            VibrationEffect.createOneShot(8L, 45)
+    }
+
+    private fun buildEventEffect(vib: Vibrator, kind: EventKind): VibrationEffect = when {
+        Build.VERSION.SDK_INT >= 36 && vib.areEnvelopeEffectsSupported() ->
+            buildEnvelopeEffect(vib, kind)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+            buildCompositionOrFallback(vib, kind)
+        else ->
+            buildOneShotEffect(kind)
+    }
+
     @RequiresApi(36)
-    private fun buildEnvelopeEffect(vib: Vibrator, event: PhysicsEvent): VibrationEffect? {
-        val points = when (event) {
-            is PhysicsEvent.WallBounce ->
-                0.35f to listOf(
-                    EnvelopePoint(0.45f, 0.30f, 20L),
-                    EnvelopePoint(0.0f, 0.15f, 20L),
-                )
-
-            is PhysicsEvent.StoneBounce ->
-                0.20f to listOf(
-                    EnvelopePoint(0.70f, 0.25f, 20L),
-                    EnvelopePoint(0.0f, 0.10f, 25L),
-                )
-
-            is PhysicsEvent.GatePass ->
-                0.65f to listOf(
-                    EnvelopePoint(0.25f, 0.70f, 20L),
-                    EnvelopePoint(0.0f, 0.40f, 20L),
-                )
-
-            is PhysicsEvent.GateBounce ->
-                0.75f to listOf(
-                    EnvelopePoint(0.60f, 0.80f, 20L),
-                    EnvelopePoint(0.0f, 0.45f, 20L),
-                )
-
-            is PhysicsEvent.SwitchTriggered ->
-                0.85f to listOf(
-                    EnvelopePoint(0.65f, 0.90f, 20L),
-                    EnvelopePoint(0.0f, 0.50f, 20L),
-                )
-
-            is PhysicsEvent.PortalWarp ->
-                0.25f to listOf(
-                    EnvelopePoint(0.35f, 0.45f, 25L),
-                    EnvelopePoint(0.70f, 0.85f, 35L),
-                    EnvelopePoint(0.0f, 0.50f, 30L),
-                )
-
-            is PhysicsEvent.ChimeHit ->
-                0.90f to listOf(
-                    EnvelopePoint(0.80f, 0.85f, 20L),
-                    EnvelopePoint(0.25f, 0.45f, 28L),
-                    EnvelopePoint(0.0f, 0.20f, 32L),
-                )
-
-            is PhysicsEvent.ShotEnded ->
-                if (event.cleared) {
-                    0.30f to listOf(
-                        EnvelopePoint(0.55f, 0.50f, 40L),
-                        EnvelopePoint(0.85f, 0.75f, 60L),
-                        EnvelopePoint(0.0f, 0.25f, 80L),
-                    )
-                } else {
-                    return null
-                }
-        }
-
-        val (initialSharpness, controlPoints) = points
+    private fun buildEnvelopeEffect(vib: Vibrator, kind: EventKind): VibrationEffect {
         val info = vib.envelopeEffectInfo
         val minPointMs = maxOf(20L, info.minControlPointDurationMillis)
         val maxPointMs = info.maxControlPointDurationMillis
@@ -145,92 +148,144 @@ class AndroidHapticsController(context: Context) : HapticsController {
 
         return try {
             val builder = VibrationEffect.BasicEnvelopeBuilder()
-                .setInitialSharpness(initialSharpness)
-            for (pt in controlPoints) {
-                builder.addControlPoint(
-                    pt.intensity,
-                    pt.sharpness,
-                    pt.durationMs.coerceIn(minPointMs, maxPointMs),
-                )
+            when (kind) {
+                EventKind.WALL -> {
+                    builder.setInitialSharpness(0.35f)
+                        .addControlPoint(0.45f, 0.30f, 20L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.15f, 20L.coerceIn(minPointMs, maxPointMs))
+                }
+
+                EventKind.STONE -> {
+                    builder.setInitialSharpness(0.20f)
+                        .addControlPoint(0.70f, 0.25f, 20L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.10f, 25L.coerceIn(minPointMs, maxPointMs))
+                }
+
+                EventKind.GATE_PASS -> {
+                    builder.setInitialSharpness(0.65f)
+                        .addControlPoint(0.25f, 0.70f, 20L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.40f, 20L.coerceIn(minPointMs, maxPointMs))
+                }
+
+                EventKind.GATE_BOUNCE -> {
+                    builder.setInitialSharpness(0.75f)
+                        .addControlPoint(0.60f, 0.80f, 20L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.45f, 20L.coerceIn(minPointMs, maxPointMs))
+                }
+
+                EventKind.SWITCH -> {
+                    builder.setInitialSharpness(0.85f)
+                        .addControlPoint(0.65f, 0.90f, 20L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.50f, 20L.coerceIn(minPointMs, maxPointMs))
+                }
+
+                EventKind.PORTAL -> {
+                    builder.setInitialSharpness(0.25f)
+                        .addControlPoint(0.35f, 0.45f, 25L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.70f, 0.85f, 35L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.50f, 30L.coerceIn(minPointMs, maxPointMs))
+                }
+
+                EventKind.CHIME -> {
+                    builder.setInitialSharpness(0.90f)
+                        .addControlPoint(0.80f, 0.85f, 20L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.25f, 0.45f, 28L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.20f, 32L.coerceIn(minPointMs, maxPointMs))
+                }
+
+                EventKind.CLEAR -> {
+                    builder.setInitialSharpness(0.30f)
+                        .addControlPoint(0.55f, 0.50f, 40L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.85f, 0.75f, 60L.coerceIn(minPointMs, maxPointMs))
+                        .addControlPoint(0.0f, 0.25f, 80L.coerceIn(minPointMs, maxPointMs))
+                }
             }
             builder.build()
         } catch (_: IllegalArgumentException) {
-            buildCompositionOrFallback(vib, event)
+            buildCompositionOrFallback(vib, kind)
         } catch (_: IllegalStateException) {
-            buildCompositionOrFallback(vib, event)
+            buildCompositionOrFallback(vib, kind)
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun buildCompositionOrFallback(vib: Vibrator, event: PhysicsEvent): VibrationEffect? {
+    private fun buildCompositionOrFallback(vib: Vibrator, kind: EventKind): VibrationEffect {
         val supportsS = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        return when (event) {
-            is PhysicsEvent.WallBounce -> {
+        return when (kind) {
+            EventKind.WALL -> {
                 val primitive = if (supportsS) {
                     VibrationEffect.Composition.PRIMITIVE_LOW_TICK
                 } else {
                     VibrationEffect.Composition.PRIMITIVE_TICK
                 }
-                composeIfSupported(vib, primitive to 0.45f) ?: buildOneShotEffect(event)
+                composeOneIfSupported(vib, primitive, 0.45f) ?: buildOneShotEffect(kind)
             }
 
-            is PhysicsEvent.StoneBounce -> {
+            EventKind.STONE -> {
                 val primitive = if (supportsS) {
                     VibrationEffect.Composition.PRIMITIVE_THUD
                 } else {
                     VibrationEffect.Composition.PRIMITIVE_CLICK
                 }
-                composeIfSupported(vib, primitive to 0.70f) ?: buildOneShotEffect(event)
+                composeOneIfSupported(vib, primitive, 0.70f) ?: buildOneShotEffect(kind)
             }
 
-            is PhysicsEvent.GatePass ->
-                composeIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_TICK to 0.30f)
-                    ?: buildOneShotEffect(event)
+            EventKind.GATE_PASS ->
+                composeOneIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_TICK, 0.30f)
+                    ?: buildOneShotEffect(kind)
 
-            is PhysicsEvent.GateBounce ->
-                composeIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_CLICK to 0.65f)
-                    ?: buildOneShotEffect(event)
+            EventKind.GATE_BOUNCE ->
+                composeOneIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_CLICK, 0.65f)
+                    ?: buildOneShotEffect(kind)
 
-            is PhysicsEvent.SwitchTriggered ->
-                composeIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_CLICK to 0.75f)
-                    ?: buildOneShotEffect(event)
+            EventKind.SWITCH ->
+                composeOneIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_CLICK, 0.75f)
+                    ?: buildOneShotEffect(kind)
 
-            is PhysicsEvent.PortalWarp ->
-                composeIfSupported(
+            EventKind.PORTAL ->
+                composeOneIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.65f)
+                    ?: buildOneShotEffect(kind)
+
+            EventKind.CHIME ->
+                composeOneIfSupported(vib, VibrationEffect.Composition.PRIMITIVE_CLICK, 0.80f)
+                    ?: buildOneShotEffect(kind)
+
+            EventKind.CLEAR ->
+                composeTwoIfSupported(
                     vib,
-                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE to 0.65f,
-                ) ?: buildOneShotEffect(event)
-
-            is PhysicsEvent.ChimeHit ->
-                composeIfSupported(
-                    vib,
-                    VibrationEffect.Composition.PRIMITIVE_CLICK to 0.80f,
-                ) ?: buildOneShotEffect(event)
-
-            is PhysicsEvent.ShotEnded ->
-                if (event.cleared) {
-                    composeIfSupported(
-                        vib,
-                        VibrationEffect.Composition.PRIMITIVE_QUICK_RISE to 0.75f,
-                        VibrationEffect.Composition.PRIMITIVE_CLICK to 0.85f,
-                    ) ?: buildOneShotEffect(event)
-                } else {
-                    null
-                }
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    0.75f,
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    0.85f,
+                ) ?: buildOneShotEffect(kind)
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun composeIfSupported(
+    private fun composeOneIfSupported(
         vib: Vibrator,
-        vararg primitives: Pair<Int, Float>,
+        primitiveId: Int,
+        scale: Float,
     ): VibrationEffect? {
-        if (primitives.any { (id, _) -> !isPrimitiveSupported(vib, id) }) return null
-        val composition = VibrationEffect.startComposition()
-        for ((primitiveId, scale) in primitives) {
-            composition.addPrimitive(primitiveId, scale)
-        }
-        return composition.compose()
+        if (!isPrimitiveSupported(vib, primitiveId)) return null
+        return VibrationEffect.startComposition()
+            .addPrimitive(primitiveId, scale)
+            .compose()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun composeTwoIfSupported(
+        vib: Vibrator,
+        firstId: Int,
+        firstScale: Float,
+        secondId: Int,
+        secondScale: Float,
+    ): VibrationEffect? {
+        if (!isPrimitiveSupported(vib, firstId) || !isPrimitiveSupported(vib, secondId)) return null
+        return VibrationEffect.startComposition()
+            .addPrimitive(firstId, firstScale)
+            .addPrimitive(secondId, secondScale)
+            .compose()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -255,24 +310,20 @@ class AndroidHapticsController(context: Context) : HapticsController {
         else -> false
     }
 
-    private fun buildOneShotEffect(event: PhysicsEvent): VibrationEffect? {
-        return when (event) {
-            is PhysicsEvent.WallBounce -> VibrationEffect.createOneShot(14L, 90)
-            is PhysicsEvent.StoneBounce -> VibrationEffect.createOneShot(22L, 150)
-            is PhysicsEvent.GatePass -> VibrationEffect.createOneShot(10L, 60)
-            is PhysicsEvent.GateBounce -> VibrationEffect.createOneShot(16L, 130)
-            is PhysicsEvent.SwitchTriggered -> VibrationEffect.createOneShot(18L, 150)
-            is PhysicsEvent.PortalWarp -> VibrationEffect.createOneShot(32L, 165)
-            is PhysicsEvent.ChimeHit -> VibrationEffect.createOneShot(24L, 190)
-            is PhysicsEvent.ShotEnded ->
-                if (event.cleared) VibrationEffect.createOneShot(60L, 210) else null
-        }
+    private fun buildOneShotEffect(kind: EventKind): VibrationEffect = when (kind) {
+        EventKind.WALL -> VibrationEffect.createOneShot(14L, 90)
+        EventKind.STONE -> VibrationEffect.createOneShot(22L, 150)
+        EventKind.GATE_PASS -> VibrationEffect.createOneShot(10L, 60)
+        EventKind.GATE_BOUNCE -> VibrationEffect.createOneShot(16L, 130)
+        EventKind.SWITCH -> VibrationEffect.createOneShot(18L, 150)
+        EventKind.PORTAL -> VibrationEffect.createOneShot(32L, 165)
+        EventKind.CHIME -> VibrationEffect.createOneShot(24L, 190)
+        EventKind.CLEAR -> VibrationEffect.createOneShot(60L, 210)
     }
 
     private fun dispatch(vib: Vibrator, effect: VibrationEffect) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val attrs = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
-            vib.vibrate(effect, attrs)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && touchAttributes != null) {
+            Api33Haptics.vibrate(vib, effect, touchAttributes)
         } else {
             @Suppress("DEPRECATION")
             vib.vibrate(effect)
@@ -286,6 +337,16 @@ class AndroidHapticsController(context: Context) : HapticsController {
         } else {
             @Suppress("DEPRECATION")
             context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private object Api33Haptics {
+        fun createTouchAttributes(): VibrationAttributes =
+            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
+
+        fun vibrate(vib: Vibrator, effect: VibrationEffect, attrs: Any) {
+            vib.vibrate(effect, attrs as VibrationAttributes)
         }
     }
 }

@@ -157,26 +157,47 @@ class GameReducerTest {
     }
 
     @Test
-    fun animationActiveFlagIsFalseWhenIdleAndRipplesFinished() {
+    fun animationActiveFlagIsFalseWhenIdleOrAimingWithoutRipples() {
         val idle = GameReducer.loadRoom(room1)
         assertFalse(idle.isAnimationActive)
 
         val anchor = Vec2(500f, 800f)
-        val aiming = GameReducer.onDragStart(idle, anchor)
-        assertTrue(aiming.state.isAnimationActive)
+        val aimingDeadzone = GameReducer.onDragStart(idle, anchor)
+        assertTrue(aimingDeadzone.state.phase is PlayPhase.Aiming)
+        assertFalse(aimingDeadzone.state.isAnimationActive)
+
+        val aimingActive = GameReducer.onDragMove(
+            aimingDeadzone.state,
+            anchor + Vec2(0f, 150f),
+            cancelRadiusPx = 18f,
+        )
+        assertTrue(aimingActive.state.phase is PlayPhase.Aiming)
+        assertNotNull((aimingActive.state.phase as PlayPhase.Aiming).preview)
+        assertFalse(aimingActive.state.isAnimationActive)
+
+        val launched = GameReducer.onDragEnd(aimingActive.state)
+        assertTrue(launched.state.phase is PlayPhase.InFlight)
+        assertTrue(launched.state.isAnimationActive)
+
+        val resetting = GameReducer.onDragStart(launched.state, anchor)
+        assertTrue(resetting.state.phase is PlayPhase.Resetting)
+        assertTrue(resetting.state.isAnimationActive)
+
+        val cleared = idle.copy(phase = PlayPhase.Cleared(elapsedSec = 0f))
+        assertTrue(cleared.isAnimationActive)
 
         // Cancel back to Idle without ripples -> animation inactive
-        val cancelled = GameReducer.onDragEnd(aiming.state)
+        val cancelled = GameReducer.onDragEnd(aimingDeadzone.state)
         assertEquals(PlayPhase.Idle, cancelled.state.phase)
         assertFalse(cancelled.state.isAnimationActive)
 
-        // Launch into wall in Room 2 to generate ripples, then return to Idle with active ripple
-        val withRipple = GameReducer.loadRoom(room1).copy(
-            ripples = listOf(
-                Ripple(pos = Vec2(260f, 500f), ageSec = 0f, maxAgeSec = 0.25f, kind = RippleKind.WALL),
-            ),
-        )
+        // Active ripple keeps animation active during Idle or Aiming until ripples expire
+        val ripple = Ripple(pos = Vec2(260f, 500f), ageSec = 0f, maxAgeSec = 0.25f, kind = RippleKind.WALL)
+        val withRipple = idle.copy(ripples = listOf(ripple))
         assertTrue(withRipple.isAnimationActive)
+
+        val aimingWithRipple = aimingActive.state.copy(ripples = listOf(ripple))
+        assertTrue(aimingWithRipple.isAnimationActive)
 
         // Advance past ripple maxAgeSec
         var afterRipples = withRipple

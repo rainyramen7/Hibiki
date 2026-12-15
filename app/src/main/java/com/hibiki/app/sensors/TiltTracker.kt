@@ -51,7 +51,8 @@ class TiltTracker(context: Context) {
         isRegistered = sensorManager.registerListener(
             listener,
             gravitySensor,
-            SensorManager.SENSOR_DELAY_GAME,
+            SensorManager.SENSOR_DELAY_UI,
+            MAX_REPORT_LATENCY_US,
         )
     }
 
@@ -65,7 +66,8 @@ class TiltTracker(context: Context) {
     companion object {
         val DEFAULT_TILT = Vec2(-0.35f, -0.35f)
         private const val ALPHA = 0.12f
-        private const val TILT_DEADBAND = 0.003f
+        private const val TILT_DEADBAND = 0.015f
+        private const val MAX_REPORT_LATENCY_US = 60_000
         private val MAX_TILT_GRAVITY =
             SensorManager.GRAVITY_EARTH * sin(Math.toRadians(25.0)).toFloat()
     }

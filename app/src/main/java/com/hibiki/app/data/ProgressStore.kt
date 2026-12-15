@@ -11,8 +11,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.hibiki.app.levels.RoomCatalog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -49,6 +51,7 @@ class ProgressStore(context: Context) {
             }
         }
         .map { prefs -> prefs.toHibikiProgress() }
+        .flowOn(Dispatchers.Default)
 
     suspend fun setCurrentRoom(id: Int) {
         val clampedId = id.coerceIn(1, maxRoomId)

@@ -119,10 +119,15 @@ class SoundEngine(context: Context) : SoundPlayer {
     private fun prepareAndLoadSounds() {
         if (released.get()) return
         val cacheDir = File(appContext.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
+        val expectedBellBytes = ChimeSynth.expectedWavByteCount(ChimeSynth.BELL_DURATION_SEC)
 
         ChimeSynth.YO_PENTATONIC_HZ.forEachIndexed { index, freqHz ->
             if (released.get()) return
-            val wavFile = ensureWavFile(cacheDir, "${SYNTH_VERSION}_bell_$index.wav") {
+            val wavFile = ensureWavFile(
+                dir = cacheDir,
+                fileName = "${SYNTH_VERSION}_bell_$index.wav",
+                expectedBytes = expectedBellBytes,
+            ) {
                 ChimeSynth.encodeWav(ChimeSynth.synthesizeBellPcm(freqHz))
             }
             synchronized(poolLock) {
@@ -132,16 +137,20 @@ class SoundEngine(context: Context) : SoundPlayer {
         }
 
         val effectGenerators = listOf(
-            SoundKey.WOOD_TAP to { ChimeSynth.synthesizeWoodTapPcm() },
-            SoundKey.STONE_TOCK to { ChimeSynth.synthesizeStoneTockPcm() },
-            SoundKey.GATE_SNAP to { ChimeSynth.synthesizeGateSnapPcm() },
-            SoundKey.PORTAL_FIFTH to { ChimeSynth.synthesizePortalFifthPcm() },
-            SoundKey.CLEAR_CHORD to { ChimeSynth.synthesizeClearChordPcm() },
+            Triple(SoundKey.WOOD_TAP, ChimeSynth.WOOD_TAP_DURATION_SEC) { ChimeSynth.synthesizeWoodTapPcm() },
+            Triple(SoundKey.STONE_TOCK, ChimeSynth.STONE_TOCK_DURATION_SEC) { ChimeSynth.synthesizeStoneTockPcm() },
+            Triple(SoundKey.GATE_SNAP, ChimeSynth.GATE_SNAP_DURATION_SEC) { ChimeSynth.synthesizeGateSnapPcm() },
+            Triple(SoundKey.PORTAL_FIFTH, ChimeSynth.PORTAL_FIFTH_DURATION_SEC) { ChimeSynth.synthesizePortalFifthPcm() },
+            Triple(SoundKey.CLEAR_CHORD, ChimeSynth.CLEAR_CHORD_DURATION_SEC) { ChimeSynth.synthesizeClearChordPcm() },
         )
 
-        for ((key, synthesize) in effectGenerators) {
+        for ((key, durationSec, synthesize) in effectGenerators) {
             if (released.get()) return
-            val wavFile = ensureWavFile(cacheDir, "${SYNTH_VERSION}_${key.name.lowercase()}.wav") {
+            val wavFile = ensureWavFile(
+                dir = cacheDir,
+                fileName = "${SYNTH_VERSION}_${key.name.lowercase()}.wav",
+                expectedBytes = ChimeSynth.expectedWavByteCount(durationSec),
+            ) {
                 ChimeSynth.encodeWav(synthesize())
             }
             synchronized(poolLock) {
@@ -151,17 +160,27 @@ class SoundEngine(context: Context) : SoundPlayer {
         }
     }
 
-    private fun ensureWavFile(dir: File, fileName: String, produceWav: () -> ByteArray): File {
+    private fun ensureWavFile(
+        dir: File,
+        fileName: String,
+        expectedBytes: Long,
+        produceWav: () -> ByteArray,
+    ): File {
         val target = File(dir, fileName)
-        if (target.exists() && target.length() > 44L) {
+        if (isValidCachedWav(target, expectedBytes)) {
             return target
         }
+        val wavBytes = produceWav()
+        val exactBytes = wavBytes.size.toLong()
         val tmp = File.createTempFile("$fileName.", ".tmp", dir)
         try {
-            tmp.writeBytes(produceWav())
-            if (!tmp.renameTo(target)) {
-                if (!target.exists() || target.length() <= 44L) {
-                    target.writeBytes(tmp.readBytes())
+            tmp.writeBytes(wavBytes)
+            if (tmp.length() == exactBytes) {
+                if (target.exists() && !isValidCachedWav(target, exactBytes)) {
+                    target.delete()
+                }
+                if (!tmp.renameTo(target) && !isValidCachedWav(target, exactBytes)) {
+                    target.writeBytes(wavBytes)
                 }
             }
         } finally {
@@ -169,6 +188,49 @@ class SoundEngine(context: Context) : SoundPlayer {
         }
         return target
     }
+
+    private fun isValidCachedWav(file: File, expectedBytes: Long): Boolean {
+        if (!file.isFile || file.length() != expectedBytes || expectedBytes < 44L) {
+            return false
+        }
+        val header = ByteArray(44)
+        val bytesRead = runCatching {
+            file.inputStream().use { input ->
+                var total = 0
+                while (total < 44) {
+                    val read = input.read(header, total, 44 - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                total
+            }
+        }.getOrDefault(0)
+        if (bytesRead != 44) return false
+        if (header[0] != 'R'.code.toByte() ||
+            header[1] != 'I'.code.toByte() ||
+            header[2] != 'F'.code.toByte() ||
+            header[3] != 'F'.code.toByte() ||
+            header[8] != 'W'.code.toByte() ||
+            header[9] != 'A'.code.toByte() ||
+            header[10] != 'V'.code.toByte() ||
+            header[11] != 'E'.code.toByte() ||
+            header[36] != 'd'.code.toByte() ||
+            header[37] != 'a'.code.toByte() ||
+            header[38] != 't'.code.toByte() ||
+            header[39] != 'a'.code.toByte()
+        ) {
+            return false
+        }
+        val riffSize = readIntLE(header, 4)
+        val dataSize = readIntLE(header, 40)
+        return riffSize + 8L == expectedBytes && dataSize + 44L == expectedBytes
+    }
+
+    private fun readIntLE(bytes: ByteArray, offset: Int): Long =
+        ((bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)).toLong() and 0xFFFFFFFFL
 
     private fun playKey(key: SoundKey, xNorm: Float, gain: Float, rate: Float = 1.0f) {
         val soundId = effectSoundIds[key] ?: return

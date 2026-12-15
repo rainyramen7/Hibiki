@@ -21,12 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +59,7 @@ import com.hibiki.app.levels.RoomCatalog
 import com.hibiki.app.physics.PhysicsEvent
 import com.hibiki.app.sensors.TiltTracker
 import com.hibiki.app.ui.components.ChapterSheet
+import com.hibiki.app.ui.components.HibikiIcons
 import com.hibiki.app.ui.game.GameReducer
 import com.hibiki.app.ui.game.GameUiState
 import com.hibiki.app.ui.game.HibikiCanvas
@@ -92,17 +88,26 @@ fun HibikiApp() {
     var showCompletionBanner by remember { mutableStateOf(false) }
     var completionBannerText by remember { mutableStateOf("All 50 Rooms Resonated") }
 
-    DisposableEffect(lifecycleOwner, tiltTracker) {
+    val hasGameState by remember { derivedStateOf { gameStateHolder.value != null } }
+    val currentRoom by remember { derivedStateOf { gameStateHolder.value?.room } }
+    val stateProvider = remember {
+        { gameStateHolder.value ?: RoomCatalog.roomById(1).let(GameReducer::loadRoom) }
+    }
+    val tiltProvider = remember(tiltState) { { tiltState.value } }
+
+    DisposableEffect(lifecycleOwner, tiltTracker, showChapterSheet) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> tiltTracker.start()
+                Lifecycle.Event.ON_RESUME -> if (!showChapterSheet) tiltTracker.start()
                 Lifecycle.Event.ON_PAUSE -> tiltTracker.stop()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+        if (!showChapterSheet && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             tiltTracker.start()
+        } else {
+            tiltTracker.stop()
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -116,12 +121,26 @@ fun HibikiApp() {
         }
     }
 
-    LaunchedEffect(progressOrNull) {
+    // Hydrate initial room once when DataStore emits its first snapshot; never restart on pref toggles.
+    val isProgressLoaded = progressOrNull != null
+    LaunchedEffect(isProgressLoaded) {
         val loaded = progressOrNull ?: return@LaunchedEffect
-        soundEngine.enabled = loaded.soundEnabled
-        haptics.enabled = loaded.hapticsEnabled
         if (gameStateHolder.value == null) {
             gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(loaded.currentRoomId))
+        }
+    }
+
+    val soundEnabledPref = progressOrNull?.soundEnabled
+    LaunchedEffect(soundEnabledPref) {
+        if (soundEnabledPref != null) {
+            soundEngine.enabled = soundEnabledPref
+        }
+    }
+
+    val hapticsEnabledPref = progressOrNull?.hapticsEnabled
+    LaunchedEffect(hapticsEnabledPref) {
+        if (hapticsEnabledPref != null) {
+            haptics.enabled = hapticsEnabledPref
         }
     }
 
@@ -133,13 +152,17 @@ fun HibikiApp() {
         if (result.aimTick) {
             haptics.onAimTick()
         }
+        var bestHapticEvent: PhysicsEvent? = null
+        var bestHapticPriority = 0
         for (event in result.events) {
             soundEngine.playEvent(event)
+            val priority = hapticPriority(event)
+            if (priority > bestHapticPriority) {
+                bestHapticPriority = priority
+                bestHapticEvent = event
+            }
         }
-        result.events
-            .filter { hapticPriority(it) > 0 }
-            .maxByOrNull(::hapticPriority)
-            ?.let(haptics::onEvent)
+        bestHapticEvent?.let(haptics::onEvent)
         result.roomClearedId?.let { clearedId ->
             scope.launch {
                 progressStore.markRoomCleared(clearedId)
@@ -180,8 +203,8 @@ fun HibikiApp() {
         }
 
         val progress = progressOrNull
-        val activeState = gameStateHolder.value
-        if (progress == null || activeState == null) {
+        val room = currentRoom
+        if (progress == null || !hasGameState || room == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -192,8 +215,8 @@ fun HibikiApp() {
 
         Box(modifier = Modifier.fillMaxSize()) {
             HibikiCanvas(
-                state = activeState,
-                tiltProvider = remember(tiltState) { { tiltState.value } },
+                stateProvider = stateProvider,
+                tiltProvider = tiltProvider,
                 paused = showChapterSheet,
                 onDragStart = { pt ->
                     val beforeRoomId = gameStateHolder.value?.room?.id
@@ -233,7 +256,7 @@ fun HibikiApp() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val roomLabel = RoomCatalog.formatRoomLabel(activeState.room)
+                val roomLabel = RoomCatalog.formatRoomLabel(room)
                 TextButton(
                     onClick = { showChapterSheet = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = palette.ink),
@@ -265,9 +288,9 @@ fun HibikiApp() {
                     ) {
                         Icon(
                             imageVector = if (progress.soundEnabled) {
-                                Icons.AutoMirrored.Rounded.VolumeUp
+                                HibikiIcons.VolumeUp
                             } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
+                                HibikiIcons.VolumeOff
                             },
                             contentDescription = if (progress.soundEnabled) {
                                 "Mute sound"
@@ -284,9 +307,9 @@ fun HibikiApp() {
                         ThemeMode.SUMI -> ThemeMode.SYSTEM
                     }
                     val themeIcon = when (progress.themeMode) {
-                        ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
-                        ThemeMode.WASHI -> Icons.Outlined.LightMode
-                        ThemeMode.SUMI -> Icons.Outlined.DarkMode
+                        ThemeMode.SYSTEM -> HibikiIcons.BrightnessAuto
+                        ThemeMode.WASHI -> HibikiIcons.LightMode
+                        ThemeMode.SUMI -> HibikiIcons.DarkMode
                     }
                     val themeDescription = when (progress.themeMode) {
                         ThemeMode.SYSTEM -> "Theme: System default, switch to Washi light"
@@ -309,7 +332,7 @@ fun HibikiApp() {
 
             // Whisper-quiet first-time Room 1 hint
             AnimatedVisibility(
-                visible = activeState.room.id == 1 && !progress.hasShownAimHint && !showCompletionBanner,
+                visible = room.id == 1 && !progress.hasShownAimHint && !showCompletionBanner,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -383,7 +406,7 @@ fun HibikiApp() {
 
         if (showChapterSheet) {
             ChapterSheet(
-                currentRoomId = activeState.room.id,
+                currentRoomId = room.id,
                 clearedRoomIds = progress.clearedRoomIds,
                 hapticsEnabled = progress.hapticsEnabled,
                 onSelectRoom = { roomId ->

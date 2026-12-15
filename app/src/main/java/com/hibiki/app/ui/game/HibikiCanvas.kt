@@ -1,5 +1,6 @@
 package com.hibiki.app.ui.game
 
+import android.graphics.RuntimeShader
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -25,10 +27,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hibiki.app.physics.AimPreview
 import com.hibiki.app.physics.ChimeTarget
@@ -40,6 +49,7 @@ import com.hibiki.app.physics.SwitchTrigger
 import com.hibiki.app.physics.ToggleWall
 import com.hibiki.app.physics.Vec2
 import com.hibiki.app.ui.shaders.HibikiShaders
+import com.hibiki.app.ui.shaders.RippleShaderCache
 import com.hibiki.app.ui.theme.HibikiPalette
 import com.hibiki.app.ui.theme.LocalHibikiPalette
 import kotlinx.coroutines.isActive
@@ -47,45 +57,301 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val PORTAL_TRAIL_BREAK_DIST = 120f
+private const val PORTAL_TRAIL_BREAK_DIST_SQ = PORTAL_TRAIL_BREAK_DIST * PORTAL_TRAIL_BREAK_DIST
 private const val AIM_CANCEL_RADIUS_DP = 18f
+private const val TILT_QUANTIZE_STEPS = 64f
 
-private data class PlayfieldViewport(
-    val scale: Float,
-    val offsetX: Float,
-    val offsetY: Float,
-    val playWidth: Float,
-    val playHeight: Float,
-) {
+private class PlayfieldViewport {
+    var scale: Float = 1f
+    var offsetX: Float = 0f
+    var offsetY: Float = 0f
+    var playWidth: Float = 0f
+    var playHeight: Float = 0f
+
+    fun update(
+        scale: Float,
+        offsetX: Float,
+        offsetY: Float,
+        playWidth: Float,
+        playHeight: Float,
+    ) {
+        this.scale = scale
+        this.offsetX = offsetX
+        this.offsetY = offsetY
+        this.playWidth = playWidth
+        this.playHeight = playHeight
+    }
+
     fun toScreen(world: Vec2): Offset = Offset(
         x = offsetX + world.x * scale,
         y = offsetY + world.y * scale,
     )
 }
 
+private class StoneBrushEntry(
+    var radiusUnits: Float,
+    var brush: Brush,
+)
+
 private class CanvasDrawCache {
+    val viewport = PlayfieldViewport()
+    val scratchPath = Path()
+
     var lastScale: Float = -1f
     var ghostDash: PathEffect? = null
     var aimDash: PathEffect? = null
     var stubDash: PathEffect? = null
     var openToggleDash: PathEffect? = null
-    val scratchPath = Path()
+
+    var ghostImpactStroke: Stroke = Stroke(width = 1.6f)
+    var aimImpactStroke: Stroke = Stroke(width = 2.5f)
+    var openToggleCapStroke: Stroke = Stroke(width = 2.0f)
+    var gateChevronStroke: Stroke = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var switchTriggeredStroke: Stroke = Stroke(width = 3.8f)
+    var switchUntriggeredStroke: Stroke = Stroke(width = 3.0f)
+    var switchDiamondStroke: Stroke = Stroke(width = 2.2f, join = StrokeJoin.Round)
+    var portalOuterStroke: Stroke = Stroke(width = 3.5f)
+    var portalInnerStroke: Stroke = Stroke(width = 2.0f)
+    var stoneOutlineStroke: Stroke = Stroke(width = 4.4f)
+    var chimeLitStroke: Stroke = Stroke(width = 5.4f)
+    var chimeUnlitStroke: Stroke = Stroke(width = 4.4f)
+    var chimeInnerStroke: Stroke = Stroke(width = 1.5f)
+    var puckRimStroke: Stroke = Stroke(width = 1.4f)
+
+    private var lastBorderStrokePx: Float = -1f
+    private var lastPullBackStrokePx: Float = -1f
+    var playfieldBorderStroke: Stroke = Stroke(width = 2f)
+    var pullBackRingStroke: Stroke = Stroke(width = 2f)
+
+    private var lastGlowScale: Float = -1f
+    private var lastGlowPalette: HibikiPalette? = null
+    var chimeLitGlowBrush: Brush? = null
+
+    private var lastBrushScale: Float = -1f
+    private var lastBrushPalette: HibikiPalette? = null
+    private var lastBrushQTiltX: Int = Int.MIN_VALUE
+    private var lastBrushQTiltY: Int = Int.MIN_VALUE
+    private var lastBrushTiltX: Float = 0f
+    private var lastBrushTiltY: Float = 0f
+    var chimeLitBrassBrush: Brush? = null
+    var chimeUnlitBrassBrush: Brush? = null
+
+    private val stoneSheenCache = ArrayList<StoneBrushEntry>(4)
+    private var stoneSheenCount: Int = 0
+
+    private var lastPaperLayer: GraphicsLayer? = null
+    private var lastPaperWidth: Int = -1
+    private var lastPaperHeight: Int = -1
+    private var lastPlayLeft: Float = -1f
+    private var lastPlayTop: Float = -1f
+    private var lastPlayWidth: Float = -1f
+    private var lastPlayHeight: Float = -1f
+    private var lastPlayCornerRadius: Float = -1f
+    private var lastPaperPalette: HibikiPalette? = null
 
     fun ensureScale(scale: Float) {
-        if (abs(scale - lastScale) < 1e-4f) return
+        if (lastScale > 0f && abs(scale - lastScale) < 1e-4f) return
         lastScale = scale
         ghostDash = PathEffect.dashPathEffect(floatArrayOf(10f * scale, 10f * scale), 0f)
         aimDash = PathEffect.dashPathEffect(floatArrayOf(14f * scale, 10f * scale), 0f)
         stubDash = PathEffect.dashPathEffect(floatArrayOf(9f * scale, 9f * scale), 0f)
         openToggleDash = PathEffect.dashPathEffect(floatArrayOf(12f * scale, 12f * scale), 0f)
+
+        ghostImpactStroke = Stroke(width = 1.6f * scale)
+        aimImpactStroke = Stroke(width = 2.5f * scale)
+        openToggleCapStroke = Stroke(width = 2f * scale)
+        gateChevronStroke = Stroke(width = 2.6f * scale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        switchTriggeredStroke = Stroke(width = 3.8f * scale)
+        switchUntriggeredStroke = Stroke(width = 3.0f * scale)
+        switchDiamondStroke = Stroke(width = 2.2f * scale, join = StrokeJoin.Round)
+        portalOuterStroke = Stroke(width = 3.5f * scale)
+        portalInnerStroke = Stroke(width = 2.0f * scale)
+        stoneOutlineStroke = Stroke(width = 4.4f * scale)
+        chimeLitStroke = Stroke(width = 5.4f * scale)
+        chimeUnlitStroke = Stroke(width = 4.4f * scale)
+        chimeInnerStroke = Stroke(width = 1.5f * scale)
+        puckRimStroke = Stroke(width = 1.4f * scale)
+    }
+
+    fun ensureDensityStrokes(borderStrokePx: Float, pullBackStrokePx: Float) {
+        if (lastBorderStrokePx <= 0f || abs(borderStrokePx - lastBorderStrokePx) >= 1e-4f) {
+            lastBorderStrokePx = borderStrokePx
+            playfieldBorderStroke = Stroke(width = borderStrokePx)
+        }
+        if (lastPullBackStrokePx <= 0f || abs(pullBackStrokePx - lastPullBackStrokePx) >= 1e-4f) {
+            lastPullBackStrokePx = pullBackStrokePx
+            pullBackRingStroke = Stroke(width = pullBackStrokePx)
+        }
+    }
+
+    fun ensureBrushes(scale: Float, palette: HibikiPalette, tilt: Vec2) {
+        if (lastGlowScale <= 0f || abs(scale - lastGlowScale) >= 1e-4f || lastGlowPalette != palette) {
+            lastGlowScale = scale
+            lastGlowPalette = palette
+            val chimeR = PhysicsConstants.CHIME_RADIUS * scale
+            chimeLitGlowBrush = Brush.radialGradient(
+                colors = listOf(
+                    palette.chimeLitGold.copy(alpha = 0.38f),
+                    palette.chimeLitGold.copy(alpha = 0.10f),
+                    Color.Transparent,
+                ),
+                center = Offset.Zero,
+                radius = (chimeR * 1.9f).coerceAtLeast(0.5f),
+            )
+        }
+
+        val qTiltX = (tilt.x.coerceIn(-1f, 1f) * TILT_QUANTIZE_STEPS).roundToInt()
+        val qTiltY = (tilt.y.coerceIn(-1f, 1f) * TILT_QUANTIZE_STEPS).roundToInt()
+        if (
+            lastBrushScale <= 0f ||
+            abs(scale - lastBrushScale) >= 1e-4f ||
+            lastBrushPalette != palette ||
+            lastBrushQTiltX != qTiltX ||
+            lastBrushQTiltY != qTiltY
+        ) {
+            lastBrushScale = scale
+            lastBrushPalette = palette
+            lastBrushQTiltX = qTiltX
+            lastBrushQTiltY = qTiltY
+            val tx = qTiltX / TILT_QUANTIZE_STEPS
+            val ty = qTiltY / TILT_QUANTIZE_STEPS
+            lastBrushTiltX = tx
+            lastBrushTiltY = ty
+
+            val chimeR = PhysicsConstants.CHIME_RADIUS * scale
+            val sheenCenter = Offset(tx * chimeR * 0.45f, ty * chimeR * 0.45f)
+            val brassRadius = (chimeR * 1.45f).coerceAtLeast(0.5f)
+            val litHighlight = Color(0xFFFFF4D6).copy(alpha = 0.95f)
+            val unlitHighlight = if (palette.isDark) {
+                Color(0xFFFFEBC2).copy(alpha = 0.85f)
+            } else {
+                Color(0xFFFFF1CE).copy(alpha = 0.80f)
+            }
+            chimeLitBrassBrush = Brush.radialGradient(
+                colors = listOf(litHighlight, palette.chimeLitGold, palette.chimeLitGold.copy(alpha = 0.86f)),
+                center = sheenCenter,
+                radius = brassRadius,
+            )
+            chimeUnlitBrassBrush = Brush.radialGradient(
+                colors = listOf(unlitHighlight, palette.chimeBrass, palette.chimeBrass.copy(alpha = 0.86f)),
+                center = sheenCenter,
+                radius = brassRadius,
+            )
+            stoneSheenCount = 0
+        }
+    }
+
+    fun stoneSheenBrush(stoneRadiusUnits: Float, scale: Float, palette: HibikiPalette): Brush {
+        for (i in 0 until stoneSheenCount) {
+            val entry = stoneSheenCache[i]
+            if (entry.radiusUnits == stoneRadiusUnits) {
+                return entry.brush
+            }
+        }
+        val r = stoneRadiusUnits * scale
+        val sheenCenter = Offset(lastBrushTiltX * r * 0.36f, lastBrushTiltY * r * 0.36f)
+        val sheenColor = if (palette.isDark) {
+            Color.White.copy(alpha = 0.10f)
+        } else {
+            Color.White.copy(alpha = 0.28f)
+        }
+        val brush = Brush.radialGradient(
+            colors = listOf(sheenColor, Color.Transparent),
+            center = sheenCenter,
+            radius = (r * 1.25f).coerceAtLeast(0.5f),
+        )
+        if (stoneSheenCount < stoneSheenCache.size) {
+            val entry = stoneSheenCache[stoneSheenCount]
+            entry.radiusUnits = stoneRadiusUnits
+            entry.brush = brush
+        } else {
+            stoneSheenCache.add(StoneBrushEntry(stoneRadiusUnits, brush))
+        }
+        stoneSheenCount++
+        return brush
+    }
+
+    fun ensurePaperLayer(
+        drawScope: DrawScope,
+        paperLayer: GraphicsLayer,
+        paperShader: RuntimeShader?,
+        paperBrush: ShaderBrush?,
+        playTopLeft: Offset,
+        playSize: Size,
+        playCornerRadiusPx: Float,
+        palette: HibikiPalette,
+    ) {
+        val widthPx = drawScope.size.width.roundToInt().coerceAtLeast(1)
+        val heightPx = drawScope.size.height.roundToInt().coerceAtLeast(1)
+        val dirty = lastPaperLayer !== paperLayer ||
+            widthPx != lastPaperWidth ||
+            heightPx != lastPaperHeight ||
+            playTopLeft.x != lastPlayLeft ||
+            playTopLeft.y != lastPlayTop ||
+            playSize.width != lastPlayWidth ||
+            playSize.height != lastPlayHeight ||
+            playCornerRadiusPx != lastPlayCornerRadius ||
+            palette != lastPaperPalette
+
+        if (!dirty) return
+
+        // Use an offscreen RenderNode layer so RuntimeShader runs on HWUI/GPU once per layout/theme
+        // change instead of evaluating per-pixel noise across the screen at 120Hz.
+        paperLayer.compositingStrategy = CompositingStrategy.Offscreen
+        val borderStroke = playfieldBorderStroke
+        with(drawScope) {
+            paperLayer.record(IntSize(widthPx, heightPx)) {
+                if (
+                    paperShader != null &&
+                    paperBrush != null &&
+                    HibikiShaders.updatePaperInkShader(
+                        shader = paperShader,
+                        canvasSize = size,
+                        playfieldTopLeft = playTopLeft,
+                        playfieldSize = playSize,
+                        playfieldCornerRadiusPx = playCornerRadiusPx,
+                        palette = palette,
+                    )
+                ) {
+                    drawRect(brush = paperBrush)
+                } else {
+                    drawRect(color = palette.background)
+                    drawRoundRect(
+                        color = palette.playfield,
+                        topLeft = playTopLeft,
+                        size = playSize,
+                        cornerRadius = CornerRadius(playCornerRadiusPx),
+                    )
+                }
+                drawRoundRect(
+                    color = palette.playfieldBorder,
+                    topLeft = playTopLeft,
+                    size = playSize,
+                    cornerRadius = CornerRadius(playCornerRadiusPx),
+                    style = borderStroke,
+                )
+            }
+        }
+
+        lastPaperLayer = paperLayer
+        lastPaperWidth = widthPx
+        lastPaperHeight = heightPx
+        lastPlayLeft = playTopLeft.x
+        lastPlayTop = playTopLeft.y
+        lastPlayWidth = playSize.width
+        lastPlayHeight = playSize.height
+        lastPlayCornerRadius = playCornerRadiusPx
+        lastPaperPalette = palette
     }
 }
 
 @Composable
 fun HibikiCanvas(
-    state: GameUiState,
+    stateProvider: () -> GameUiState,
     tiltProvider: () -> Vec2,
     onDragStart: (Vec2) -> Unit,
     onDragMove: (Vec2, Float) -> Unit,
@@ -113,13 +379,18 @@ fun HibikiCanvas(
 
     val paperShader = remember { HibikiShaders.createPaperInkShader() }
     val paperBrush = remember(paperShader) { paperShader?.let(::ShaderBrush) }
+    val paperLayer = rememberGraphicsLayer()
     val rippleShader = remember { HibikiShaders.createRippleShader() }
     val rippleBrush = remember(rippleShader) { rippleShader?.let(::ShaderBrush) }
+    val rippleShaderCache = remember(rippleShader) { RippleShaderCache() }
     val drawCache = remember { CanvasDrawCache() }
 
-    // LTPO 120Hz frame pacing: runs ONLY while aiming, in flight, resetting, clearing, or rippling.
-    LaunchedEffect(state.isAnimationActive && !paused) {
-        if (!state.isAnimationActive || paused) return@LaunchedEffect
+    // LTPO 120Hz frame pacing: runs ONLY during flight, reset, clear, or active ripples.
+    val isLoopActive by remember(paused, stateProvider) {
+        derivedStateOf { !paused && stateProvider().isAnimationActive }
+    }
+    LaunchedEffect(isLoopActive) {
+        if (!isLoopActive) return@LaunchedEffect
         var lastFrameNanos = withFrameNanos { it }
         while (isActive) {
             withFrameNanos { frameNanos ->
@@ -176,8 +447,11 @@ fun HibikiCanvas(
     ) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
 
+        val state = stateProvider()
         val tilt = tiltProvider()
-        val viewport = computeViewport(
+        val viewport = drawCache.viewport
+        updateViewport(
+            viewport = viewport,
             canvasSize = size,
             safeLeftPx = safeLeftPx,
             safeRightPx = safeRightPx,
@@ -185,64 +459,68 @@ fun HibikiCanvas(
             safeBottomPx = safeBottomPx,
         )
         drawCache.ensureScale(viewport.scale)
+        drawCache.ensureDensityStrokes(
+            borderStrokePx = 1.25.dp.toPx(),
+            pullBackStrokePx = 1.1.dp.toPx(),
+        )
 
         val playTopLeft = Offset(viewport.offsetX, viewport.offsetY)
         val playSize = Size(viewport.playWidth, viewport.playHeight)
         val playCornerRadiusPx = 3.dp.toPx()
 
-        // 1. Paper / Sumi background surface + playfield inset & frame
-        if (
-            paperShader != null &&
-            paperBrush != null &&
-            HibikiShaders.updatePaperInkShader(
-                shader = paperShader,
-                canvasSize = size,
-                playfieldTopLeft = playTopLeft,
-                playfieldSize = playSize,
-                playfieldCornerRadiusPx = playCornerRadiusPx,
-                tilt = tilt,
-                palette = palette,
-            )
-        ) {
-            drawRect(brush = paperBrush)
-        } else {
-            drawRect(color = palette.background)
-            drawRoundRect(
-                color = palette.playfield,
-                topLeft = playTopLeft,
-                size = playSize,
-                cornerRadius = CornerRadius(playCornerRadiusPx),
-            )
-        }
-        drawRoundRect(
-            color = palette.playfieldBorder,
-            topLeft = playTopLeft,
-            size = playSize,
-            cornerRadius = CornerRadius(playCornerRadiusPx),
-            style = Stroke(width = 1.25.dp.toPx()),
+        // 1. Cached static paper / Sumi surface + playfield inset & frame
+        drawCache.ensurePaperLayer(
+            drawScope = this,
+            paperLayer = paperLayer,
+            paperShader = paperShader,
+            paperBrush = paperBrush,
+            playTopLeft = playTopLeft,
+            playSize = playSize,
+            playCornerRadiusPx = playCornerRadiusPx,
+            palette = palette,
         )
+        drawLayer(paperLayer)
 
-        // 2. Ink-in-water ripple overlay
+        // 2. Ink-in-water ripple overlay (confined to playfield + 36u frame margin)
         if (state.ripples.isNotEmpty()) {
-            if (
-                rippleShader != null &&
-                rippleBrush != null &&
-                HibikiShaders.updateRippleShader(
-                    shader = rippleShader,
-                    scale = viewport.scale,
-                    offsetX = viewport.offsetX,
-                    offsetY = viewport.offsetY,
-                    ripples = state.ripples,
-                    palette = palette,
-                )
-            ) {
-                drawRect(brush = rippleBrush)
-            } else {
-                drawRipplesFallback(
-                    ripples = state.ripples,
-                    viewport = viewport,
-                    palette = palette,
-                )
+            val rippleMargin = 36f * viewport.scale
+            val rippleLeft = max(0f, viewport.offsetX - rippleMargin)
+            val rippleTop = max(0f, viewport.offsetY - rippleMargin)
+            val rippleRight = min(size.width, viewport.offsetX + viewport.playWidth + rippleMargin)
+            val rippleBottom = min(size.height, viewport.offsetY + viewport.playHeight + rippleMargin)
+            if (rippleRight > rippleLeft && rippleBottom > rippleTop) {
+                if (
+                    rippleShader != null &&
+                    rippleBrush != null &&
+                    HibikiShaders.updateRippleShader(
+                        shader = rippleShader,
+                        cache = rippleShaderCache,
+                        scale = viewport.scale,
+                        offsetX = viewport.offsetX,
+                        offsetY = viewport.offsetY,
+                        ripples = state.ripples,
+                        palette = palette,
+                    )
+                ) {
+                    drawRect(
+                        brush = rippleBrush,
+                        topLeft = Offset(rippleLeft, rippleTop),
+                        size = Size(rippleRight - rippleLeft, rippleBottom - rippleTop),
+                    )
+                } else {
+                    clipRect(
+                        left = rippleLeft,
+                        top = rippleTop,
+                        right = rippleRight,
+                        bottom = rippleBottom,
+                    ) {
+                        drawRipplesFallback(
+                            ripples = state.ripples,
+                            viewport = viewport,
+                            palette = palette,
+                        )
+                    }
+                }
             }
         }
 
@@ -263,6 +541,7 @@ fun HibikiCanvas(
                 phase = aimingPhase,
                 cancelRadiusPx = cancelRadiusPx,
                 palette = palette,
+                cache = drawCache,
             )
             aimingPhase.preview?.let { preview ->
                 drawActiveAimPreview(
@@ -277,14 +556,13 @@ fun HibikiCanvas(
         // 5. Room elements
         val room = state.room
         val activePuck = (state.phase as? PlayPhase.InFlight)?.puck
-        val hitChimeIds: Set<String> = when (state.phase) {
-            is PlayPhase.InFlight -> state.phase.puck.hitChimeIds
-            is PlayPhase.Cleared -> room.chimes.mapTo(HashSet()) { it.id }
-            else -> emptySet()
-        }
+        val allChimesLit = state.phase is PlayPhase.Cleared
+        val hitChimeIds: Set<String> = activePuck?.hitChimeIds ?: emptySet()
         val solidToggleWallIds: Set<String> = activePuck?.solidToggleWallIds
-            ?: room.toggleWalls.filter { it.initiallySolid }.mapTo(HashSet()) { it.id }
+            ?: room.initiallySolidToggleWallIds
         val toggledSwitchIds: Set<String> = activePuck?.toggledSwitchIds ?: emptySet()
+
+        drawCache.ensureBrushes(viewport.scale, palette, tilt)
 
         for (toggleWall in room.toggleWalls) {
             drawToggleWall(
@@ -301,7 +579,7 @@ fun HibikiCanvas(
                 gate = gate,
                 viewport = viewport,
                 palette = palette,
-                scratchPath = drawCache.scratchPath,
+                cache = drawCache,
             )
         }
 
@@ -324,12 +602,13 @@ fun HibikiCanvas(
                 elapsedSec = switchPulse,
                 viewport = viewport,
                 palette = palette,
-                scratchPath = drawCache.scratchPath,
+                cache = drawCache,
             )
         }
 
         val showPortalPairIndex = room.portals.size > 1
-        room.portals.forEachIndexed { index, pair ->
+        for (index in room.portals.indices) {
+            val pair = room.portals[index]
             val pairColor = if (index % 2 == 0) palette.portalIndigo else palette.portalVermilion
             val inCooldown = activePuck?.portalCooldownId == pair.id
             drawPortalPair(
@@ -338,6 +617,7 @@ fun HibikiCanvas(
                 inCooldown = inCooldown,
                 pairIndex = if (showPortalPairIndex) index else -1,
                 viewport = viewport,
+                cache = drawCache,
             )
         }
 
@@ -347,16 +627,17 @@ fun HibikiCanvas(
                 tilt = tilt,
                 viewport = viewport,
                 palette = palette,
+                cache = drawCache,
             )
         }
 
         for (chime in room.chimes) {
             drawChimeRing(
                 chime = chime,
-                isLit = chime.id in hitChimeIds,
-                tilt = tilt,
+                isLit = allChimesLit || chime.id in hitChimeIds,
                 viewport = viewport,
                 palette = palette,
+                cache = drawCache,
             )
         }
 
@@ -374,17 +655,19 @@ fun HibikiCanvas(
             tilt = tilt,
             viewport = viewport,
             palette = palette,
+            cache = drawCache,
         )
     }
 }
 
-private fun DrawScope.computeViewport(
+private fun DrawScope.updateViewport(
+    viewport: PlayfieldViewport,
     canvasSize: Size,
     safeLeftPx: Float,
     safeRightPx: Float,
     safeTopPx: Float,
     safeBottomPx: Float,
-): PlayfieldViewport {
+) {
     val horizontalPad = 16.dp.toPx()
     val topPad = max(safeTopPx + 56.dp.toPx(), canvasSize.height * 0.085f)
     val bottomPad = min(safeBottomPx + 84.dp.toPx(), canvasSize.height * 0.18f)
@@ -398,7 +681,7 @@ private fun DrawScope.computeViewport(
     val offsetX = safeLeftPx + horizontalPad + (availW - playW) * 0.5f
     val offsetY = topPad + (availH - playH) * 0.28f
 
-    return PlayfieldViewport(
+    viewport.update(
         scale = scale,
         offsetX = offsetX,
         offsetY = offsetY,
@@ -420,12 +703,35 @@ private fun DrawScope.drawRipplesFallback(
         val attack = (p / 0.06f).coerceIn(0f, 1f)
         val decay = inv * inv * attack
 
-        val (maxRadiusUnits, maxAlpha, tint) = when (ripple.kind) {
-            RippleKind.WALL -> Triple(95f, 0.30f, palette.ink)
-            RippleKind.STONE -> Triple(120f, 0.36f, palette.ink)
-            RippleKind.CHIME -> Triple(180f, 0.52f, palette.chimeLitGold)
-            RippleKind.PORTAL -> Triple(150f, 0.48f, palette.portalIndigo)
-            RippleKind.CLEAR -> Triple(420f, 0.44f, palette.chimeLitGold)
+        val maxRadiusUnits: Float
+        val maxAlpha: Float
+        val tint: Color
+        when (ripple.kind) {
+            RippleKind.WALL -> {
+                maxRadiusUnits = 95f
+                maxAlpha = 0.30f
+                tint = palette.ink
+            }
+            RippleKind.STONE -> {
+                maxRadiusUnits = 120f
+                maxAlpha = 0.36f
+                tint = palette.ink
+            }
+            RippleKind.CHIME -> {
+                maxRadiusUnits = 180f
+                maxAlpha = 0.52f
+                tint = palette.chimeLitGold
+            }
+            RippleKind.PORTAL -> {
+                maxRadiusUnits = 150f
+                maxAlpha = 0.48f
+                tint = palette.portalIndigo
+            }
+            RippleKind.CLEAR -> {
+                maxRadiusUnits = 420f
+                maxAlpha = 0.44f
+                tint = palette.chimeLitGold
+            }
         }
 
         val center = viewport.toScreen(ripple.pos)
@@ -472,7 +778,7 @@ private fun DrawScope.drawGhostPreview(
         color = palette.ghost.copy(alpha = 0.45f),
         radius = 5.5f * scale,
         center = impact,
-        style = Stroke(width = 1.6f * scale),
+        style = cache.ghostImpactStroke,
     )
     preview.postBounceEnd?.let { stubEnd ->
         drawLine(
@@ -490,6 +796,7 @@ private fun DrawScope.drawPullBackIndicator(
     phase: PlayPhase.Aiming,
     cancelRadiusPx: Float,
     palette: HibikiPalette,
+    cache: CanvasDrawCache,
 ) {
     val anchor = Offset(phase.dragStartPx.x, phase.dragStartPx.y)
     val current = Offset(phase.dragCurrentPx.x, phase.dragCurrentPx.y)
@@ -500,7 +807,7 @@ private fun DrawScope.drawPullBackIndicator(
         color = ringColor,
         radius = cancelRadiusPx,
         center = anchor,
-        style = Stroke(width = 1.1.dp.toPx()),
+        style = cache.pullBackRingStroke,
     )
     if (active) {
         drawLine(
@@ -546,7 +853,7 @@ private fun DrawScope.drawActiveAimPreview(
         color = palette.vermilion.copy(alpha = 0.82f),
         radius = 10f * scale,
         center = impact,
-        style = Stroke(width = 2.5f * scale),
+        style = cache.aimImpactStroke,
     )
     drawCircle(
         color = palette.vermilion.copy(alpha = 0.85f),
@@ -606,13 +913,13 @@ private fun DrawScope.drawToggleWall(
             color = palette.switchAccent.copy(alpha = 0.68f),
             radius = 5f * scale,
             center = a,
-            style = Stroke(width = 2f * scale),
+            style = cache.openToggleCapStroke,
         )
         drawCircle(
             color = palette.switchAccent.copy(alpha = 0.68f),
             radius = 5f * scale,
             center = b,
-            style = Stroke(width = 2f * scale),
+            style = cache.openToggleCapStroke,
         )
     }
 }
@@ -621,14 +928,13 @@ private fun DrawScope.drawBambooGate(
     gate: OneWayGate,
     viewport: PlayfieldViewport,
     palette: HibikiPalette,
-    scratchPath: Path,
+    cache: CanvasDrawCache,
 ) {
-    val seg = gate.b - gate.a
-    val segLen = seg.length()
+    val segLen = gate.length
     if (segLen < 1e-3f) return
 
-    val tangent = seg / segLen
-    val passDir = gate.passNormal.normalized()
+    val tangent = gate.tangent
+    val passDir = gate.unitPassNormal
     val scale = viewport.scale
 
     val aScreen = viewport.toScreen(gate.a)
@@ -658,25 +964,26 @@ private fun DrawScope.drawBambooGate(
     val wing = 11f * scale
     val tipAdvance = 12f * scale
     val baseRetreat = -3f * scale
-    val stroke = Stroke(width = 2.6f * scale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val stroke = cache.gateChevronStroke
+    val scratchPath = cache.scratchPath
+    val segX = gate.b.x - gate.a.x
+    val segY = gate.b.y - gate.a.y
 
     for (i in 1..chevronCount) {
         val frac = i.toFloat() / (chevronCount + 1).toFloat()
-        val centerWorld = gate.a + seg * frac
-        val c = viewport.toScreen(centerWorld)
-        val tip = Offset(c.x + passDir.x * tipAdvance, c.y + passDir.y * tipAdvance)
-        val left = Offset(
-            c.x + passDir.x * baseRetreat - tangent.x * wing,
-            c.y + passDir.y * baseRetreat - tangent.y * wing,
-        )
-        val right = Offset(
-            c.x + passDir.x * baseRetreat + tangent.x * wing,
-            c.y + passDir.y * baseRetreat + tangent.y * wing,
-        )
+        val cx = viewport.offsetX + (gate.a.x + segX * frac) * scale
+        val cy = viewport.offsetY + (gate.a.y + segY * frac) * scale
+        val tipX = cx + passDir.x * tipAdvance
+        val tipY = cy + passDir.y * tipAdvance
+        val leftX = cx + passDir.x * baseRetreat - tangent.x * wing
+        val leftY = cy + passDir.y * baseRetreat - tangent.y * wing
+        val rightX = cx + passDir.x * baseRetreat + tangent.x * wing
+        val rightY = cy + passDir.y * baseRetreat + tangent.y * wing
+
         scratchPath.reset()
-        scratchPath.moveTo(left.x, left.y)
-        scratchPath.lineTo(tip.x, tip.y)
-        scratchPath.lineTo(right.x, right.y)
+        scratchPath.moveTo(leftX, leftY)
+        scratchPath.lineTo(tipX, tipY)
+        scratchPath.lineTo(rightX, rightY)
         drawPath(
             path = scratchPath,
             color = palette.bambooGate,
@@ -691,7 +998,7 @@ private fun DrawScope.drawSwitchTrigger(
     elapsedSec: Float,
     viewport: PlayfieldViewport,
     palette: HibikiPalette,
-    scratchPath: Path,
+    cache: CanvasDrawCache,
 ) {
     val center = viewport.toScreen(sw.center)
     val scale = viewport.scale
@@ -710,11 +1017,12 @@ private fun DrawScope.drawSwitchTrigger(
         color = palette.switchAccent.copy(alpha = if (isTriggered) 0.95f else 0.78f),
         radius = r,
         center = center,
-        style = Stroke(width = (if (isTriggered) 3.8f else 3.0f) * scale),
+        style = if (isTriggered) cache.switchTriggeredStroke else cache.switchUntriggeredStroke,
     )
 
     // Inner rotated seal diamond
     val d = r * 0.44f
+    val scratchPath = cache.scratchPath
     scratchPath.reset()
     scratchPath.moveTo(center.x, center.y - d)
     scratchPath.lineTo(center.x + d, center.y)
@@ -731,7 +1039,7 @@ private fun DrawScope.drawSwitchTrigger(
     drawPath(
         path = scratchPath,
         color = palette.switchAccent,
-        style = Stroke(width = 2.2f * scale, join = StrokeJoin.Round),
+        style = cache.switchDiamondStroke,
     )
 }
 
@@ -741,6 +1049,7 @@ private fun DrawScope.drawPortalPair(
     inCooldown: Boolean,
     pairIndex: Int,
     viewport: PlayfieldViewport,
+    cache: CanvasDrawCache,
 ) {
     drawSinglePortal(
         centerWorld = pair.a,
@@ -748,6 +1057,7 @@ private fun DrawScope.drawPortalPair(
         inCooldown = inCooldown,
         pairIndex = pairIndex,
         viewport = viewport,
+        cache = cache,
     )
     drawSinglePortal(
         centerWorld = pair.b,
@@ -755,6 +1065,7 @@ private fun DrawScope.drawPortalPair(
         inCooldown = inCooldown,
         pairIndex = pairIndex,
         viewport = viewport,
+        cache = cache,
     )
 }
 
@@ -764,6 +1075,7 @@ private fun DrawScope.drawSinglePortal(
     inCooldown: Boolean,
     pairIndex: Int,
     viewport: PlayfieldViewport,
+    cache: CanvasDrawCache,
 ) {
     val center = viewport.toScreen(centerWorld)
     val scale = viewport.scale
@@ -779,13 +1091,13 @@ private fun DrawScope.drawSinglePortal(
         color = color.copy(alpha = alpha),
         radius = r,
         center = center,
-        style = Stroke(width = 3.5f * scale),
+        style = cache.portalOuterStroke,
     )
     drawCircle(
         color = color.copy(alpha = alpha * 0.65f),
         radius = r * 0.62f,
         center = center,
-        style = Stroke(width = 2.0f * scale),
+        style = cache.portalInnerStroke,
     )
     drawCircle(
         color = color.copy(alpha = alpha * 0.85f),
@@ -819,6 +1131,7 @@ private fun DrawScope.drawStoneBumper(
     tilt: Vec2,
     viewport: PlayfieldViewport,
     palette: HibikiPalette,
+    cache: CanvasDrawCache,
 ) {
     val center = viewport.toScreen(stone.center)
     val scale = viewport.scale
@@ -845,34 +1158,31 @@ private fun DrawScope.drawStoneBumper(
         center = center,
     )
 
-    // Subtle ceramic glaze highlight shifted toward tilt
-    val sheenCenter = center + Offset(tilt.x * r * 0.36f, tilt.y * r * 0.36f)
-    val sheenColor = if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.28f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(sheenColor, Color.Transparent),
-            center = sheenCenter,
-            radius = (r * 1.25f).coerceAtLeast(0.5f),
-        ),
-        radius = r,
-        center = center,
-    )
+    // Subtle ceramic glaze highlight shifted toward tilt (cached brush centered at Origin)
+    val sheenBrush = cache.stoneSheenBrush(stone.radius, scale, palette)
+    translate(left = center.x, top = center.y) {
+        drawCircle(
+            brush = sheenBrush,
+            radius = r,
+            center = Offset.Zero,
+        )
+    }
 
     // Crisp ink contour
     drawCircle(
         color = palette.ink,
         radius = r,
         center = center,
-        style = Stroke(width = 4.4f * scale),
+        style = cache.stoneOutlineStroke,
     )
 }
 
 private fun DrawScope.drawChimeRing(
     chime: ChimeTarget,
     isLit: Boolean,
-    tilt: Vec2,
     viewport: PlayfieldViewport,
     palette: HibikiPalette,
+    cache: CanvasDrawCache,
 ) {
     val center = viewport.toScreen(chime.center)
     val scale = viewport.scale
@@ -880,19 +1190,16 @@ private fun DrawScope.drawChimeRing(
     val baseColor = if (isLit) palette.chimeLitGold else palette.chimeBrass
 
     if (isLit) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    palette.chimeLitGold.copy(alpha = 0.38f),
-                    palette.chimeLitGold.copy(alpha = 0.10f),
-                    Color.Transparent,
-                ),
-                center = center,
-                radius = (r * 1.9f).coerceAtLeast(0.5f),
-            ),
-            radius = r * 1.9f,
-            center = center,
-        )
+        val glowBrush = cache.chimeLitGlowBrush
+        if (glowBrush != null) {
+            translate(left = center.x, top = center.y) {
+                drawCircle(
+                    brush = glowBrush,
+                    radius = r * 1.9f,
+                    center = Offset.Zero,
+                )
+            }
+        }
         drawCircle(
             color = palette.chimeLitGold.copy(alpha = 0.16f),
             radius = r,
@@ -900,32 +1207,31 @@ private fun DrawScope.drawChimeRing(
         )
     }
 
-    // Gyroscope-reactive specular brass sheen across the ring
-    val sheenCenter = center + Offset(tilt.x * r * 0.45f, tilt.y * r * 0.45f)
-    val highlight = if (isLit) {
-        Color(0xFFFFF4D6).copy(alpha = 0.95f)
-    } else if (palette.isDark) {
-        Color(0xFFFFEBC2).copy(alpha = 0.85f)
+    // Gyroscope-reactive specular brass sheen across the ring (cached brush centered at Origin)
+    val brassBrush = if (isLit) cache.chimeLitBrassBrush else cache.chimeUnlitBrassBrush
+    val ringStroke = if (isLit) cache.chimeLitStroke else cache.chimeUnlitStroke
+    if (brassBrush != null) {
+        translate(left = center.x, top = center.y) {
+            drawCircle(
+                brush = brassBrush,
+                radius = r,
+                center = Offset.Zero,
+                style = ringStroke,
+            )
+        }
     } else {
-        Color(0xFFFFF1CE).copy(alpha = 0.80f)
+        drawCircle(
+            color = baseColor,
+            radius = r,
+            center = center,
+            style = ringStroke,
+        )
     }
-    val brassBrush = Brush.radialGradient(
-        colors = listOf(highlight, baseColor, baseColor.copy(alpha = 0.86f)),
-        center = sheenCenter,
-        radius = (r * 1.45f).coerceAtLeast(0.5f),
-    )
-
-    drawCircle(
-        brush = brassBrush,
-        radius = r,
-        center = center,
-        style = Stroke(width = (if (isLit) 5.4f else 4.4f) * scale),
-    )
     drawCircle(
         color = baseColor.copy(alpha = if (isLit) 0.65f else 0.36f),
         radius = r * 0.56f,
         center = center,
-        style = Stroke(width = 1.5f * scale),
+        style = cache.chimeInnerStroke,
     )
     drawCircle(
         color = baseColor,
@@ -947,7 +1253,9 @@ private fun DrawScope.drawInkTrail(
         val prev = trail[i - 1]
         val curr = trail[i]
         // Break trail cleanly across portal warps instead of streaking across the screen
-        if (prev.distanceTo(curr) > PORTAL_TRAIL_BREAK_DIST) continue
+        val dx = curr.x - prev.x
+        val dy = curr.y - prev.y
+        if (dx * dx + dy * dy > PORTAL_TRAIL_BREAK_DIST_SQ) continue
 
         val t = i.toFloat() / count
         val alpha = (t * t * 0.46f).coerceIn(0f, 1f)
@@ -967,29 +1275,45 @@ private fun DrawScope.drawPuck(
     tilt: Vec2,
     viewport: PlayfieldViewport,
     palette: HibikiPalette,
+    cache: CanvasDrawCache,
 ) {
     val spawn = state.room.spawn
-    val (posWorld, alpha, radiusFactor) = when (val phase = state.phase) {
-        is PlayPhase.Idle, is PlayPhase.Aiming -> Triple(spawn, 1f, 1f)
-        is PlayPhase.InFlight -> Triple(phase.puck.pos, 1f, 1f)
+    val posX: Float
+    val posY: Float
+    val alpha: Float
+    val radiusFactor: Float
+    when (val phase = state.phase) {
+        is PlayPhase.Idle, is PlayPhase.Aiming -> {
+            posX = spawn.x
+            posY = spawn.y
+            alpha = 1f
+            radiusFactor = 1f
+        }
+        is PlayPhase.InFlight -> {
+            posX = phase.puck.pos.x
+            posY = phase.puck.pos.y
+            alpha = 1f
+            radiusFactor = 1f
+        }
         is PlayPhase.Resetting -> {
             val p = phase.progress.coerceIn(0f, 1f)
             val inv = 1f - p
             val eased = 1f - inv * inv * inv
-            val interp = Vec2(
-                x = phase.fromPos.x + (spawn.x - phase.fromPos.x) * eased,
-                y = phase.fromPos.y + (spawn.y - phase.fromPos.y) * eased,
-            )
-            Triple(interp, 0.58f + 0.42f * eased, 0.88f + 0.12f * eased)
+            posX = phase.fromPos.x + (spawn.x - phase.fromPos.x) * eased
+            posY = phase.fromPos.y + (spawn.y - phase.fromPos.y) * eased
+            alpha = 0.58f + 0.42f * eased
+            radiusFactor = 0.88f + 0.12f * eased
         }
         is PlayPhase.Cleared -> {
-            val fadeIn = (phase.elapsedSec / 0.30f).coerceIn(0.25f, 0.72f)
-            Triple(spawn, fadeIn, 0.94f)
+            posX = spawn.x
+            posY = spawn.y
+            alpha = (phase.elapsedSec / 0.30f).coerceIn(0.25f, 0.72f)
+            radiusFactor = 0.94f
         }
     }
 
-    val center = viewport.toScreen(posWorld)
     val scale = viewport.scale
+    val center = Offset(viewport.offsetX + posX * scale, viewport.offsetY + posY * scale)
     val r = PhysicsConstants.PUCK_RADIUS * scale * radiusFactor
 
     // Contact shadow
@@ -1012,7 +1336,7 @@ private fun DrawScope.drawPuck(
         color = Color.White.copy(alpha = 0.22f * alpha),
         radius = r * 0.72f,
         center = center,
-        style = Stroke(width = 1.4f * scale),
+        style = cache.puckRimStroke,
     )
     drawCircle(
         color = Color.White.copy(alpha = 0.30f * alpha),

@@ -1,5 +1,7 @@
 package com.hibiki.app.physics
 
+import kotlin.math.sqrt
+
 object PhysicsConstants {
     const val WORLD_WIDTH = 1000f
     const val WORLD_HEIGHT = 1500f
@@ -20,7 +22,29 @@ data class StoneBumper(val center: Vec2, val radius: Float)
 /**
  * One-way bamboo gate: puck passes cleanly when `vel.dot(passNormal) > 0f`, and reflects otherwise.
  */
-data class OneWayGate(val a: Vec2, val b: Vec2, val passNormal: Vec2)
+data class OneWayGate(val a: Vec2, val b: Vec2, val passNormal: Vec2) {
+    val length: Float
+    val tangent: Vec2
+    val unitPassNormal: Vec2
+    val passPlaneNormal: Vec2
+
+    init {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val lenSq = dx * dx + dy * dy
+        if (lenSq >= 1e-8f) {
+            val len = sqrt(lenSq)
+            length = len
+            tangent = Vec2(dx / len, dy / len)
+        } else {
+            length = 0f
+            tangent = Vec2.ZERO
+        }
+        unitPassNormal = passNormal.normalized()
+        val nRaw = Vec2(-tangent.y, tangent.x)
+        passPlaneNormal = if (nRaw.dot(unitPassNormal) >= 0f) nRaw else -nRaw
+    }
+}
 
 data class ToggleWall(val id: String, val a: Vec2, val b: Vec2, val initiallySolid: Boolean)
 
@@ -42,7 +66,33 @@ data class Room(
     val toggleWalls: List<ToggleWall> = emptyList(),
     val switches: List<SwitchTrigger> = emptyList(),
     val portals: List<PortalPair> = emptyList(),
-)
+) {
+    val initiallySolidToggleWallIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (toggleWalls.isEmpty()) {
+            emptySet()
+        } else {
+            val ids = HashSet<String>(toggleWalls.size)
+            for (wall in toggleWalls) {
+                if (wall.initiallySolid) {
+                    ids.add(wall.id)
+                }
+            }
+            if (ids.isEmpty()) emptySet() else ids
+        }
+    }
+
+    val uniqueChimeCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (chimes.size <= 1) {
+            chimes.size
+        } else {
+            val ids = HashSet<String>(chimes.size)
+            for (chime in chimes) {
+                ids.add(chime.id)
+            }
+            ids.size
+        }
+    }
+}
 
 data class PuckState(
     val pos: Vec2,

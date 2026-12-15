@@ -51,7 +51,7 @@ object PhysicsEngine {
         elapsed = 0f,
         hitChimeIds = emptySet(),
         toggledSwitchIds = emptySet(),
-        solidToggleWallIds = room.toggleWalls.filter { it.initiallySolid }.mapTo(HashSet()) { it.id },
+        solidToggleWallIds = room.initiallySolidToggleWallIds,
         portalCooldownId = null,
         finished = false,
         cleared = false,
@@ -168,23 +168,40 @@ object PhysicsEngine {
         var vel = initial.vel
         var bounces = initial.bounces
         var elapsed = initial.elapsed
-        val hitChimeIds = initial.hitChimeIds.toMutableSet()
-        val toggledSwitchIds = initial.toggledSwitchIds.toMutableSet()
-        val solidToggleWallIds = initial.solidToggleWallIds.toMutableSet()
+        var hitChimeIds: Set<String> = initial.hitChimeIds
+        var hitChimeIdsMutable: MutableSet<String>? = null
+        var toggledSwitchIds: Set<String> = initial.toggledSwitchIds
+        var toggledSwitchIdsMutable: MutableSet<String>? = null
+        var solidToggleWallIds: Set<String> = initial.solidToggleWallIds
+        var solidToggleWallIdsMutable: MutableSet<String>? = null
         var portalCooldownId = initial.portalCooldownId
         var finished = initial.finished
         var cleared = initial.cleared
 
-        val totalChimeCount = room.chimes.mapTo(HashSet()) { it.id }.size
-        val events = mutableListOf<PhysicsEvent>()
-        val pathPoints = mutableListOf<Vec2>()
+        val totalChimeCount = if (stopAtFirstBounceOrPortal) 0 else room.uniqueChimeCount
+        var events: MutableList<PhysicsEvent>? = null
+        var pathPoints: MutableList<Vec2>? = null
 
         var remainingDt = dt
         var substeps = 0
 
+        fun addEvent(event: PhysicsEvent) {
+            var list = events
+            if (list == null) {
+                list = ArrayList(2)
+                events = list
+            }
+            list.add(event)
+        }
+
         fun addPathPoint(point: Vec2) {
-            if (pathPoints.lastOrNull() != point) {
-                pathPoints.add(point)
+            var list = pathPoints
+            if (list == null) {
+                list = ArrayList(2)
+                pathPoints = list
+            }
+            if (list.isEmpty() || list[list.size - 1] != point) {
+                list.add(point)
             }
         }
 
@@ -203,16 +220,21 @@ object PhysicsEngine {
             val tNext = min(remainingDt, min(tBounce, min(tSwitch, tPortal)))
 
             // Sweep continuous chimes and gate passes over [0, tNext].
-            val continuousEvents = mutableListOf<TimedEvent>()
+            var continuousEvents: MutableList<TimedEvent>? = null
             var clearTime = Float.POSITIVE_INFINITY
             var clearPos = pos
 
-            if (!stopAtFirstBounceOrPortal) {
+            if (!stopAtFirstBounceOrPortal && room.chimes.isNotEmpty()) {
                 val chimeHits = collectChimeHits(pos, vel, tNext, room, hitChimeIds)
                 for ((tHit, chime) in chimeHits) {
-                    hitChimeIds.add(chime.id)
-                    val hitIndex = hitChimeIds.size - 1
-                    val isFinal = totalChimeCount > 0 && hitChimeIds.size >= totalChimeCount
+                    val mutableChimes = hitChimeIdsMutable ?: hitChimeIds.toMutableSet().also {
+                        hitChimeIdsMutable = it
+                        hitChimeIds = it
+                    }
+                    mutableChimes.add(chime.id)
+                    val hitIndex = mutableChimes.size - 1
+                    val isFinal = totalChimeCount > 0 && mutableChimes.size >= totalChimeCount
+                    if (continuousEvents == null) continuousEvents = ArrayList(2)
                     continuousEvents.add(
                         TimedEvent(
                             tHit,
@@ -233,23 +255,30 @@ object PhysicsEngine {
                 }
             }
 
-            val gateCheckLimit = if (clearTime.isFinite()) clearTime else tNext
-            for (gate in room.gates) {
-                val tPass = findGatePassTime(pos, vel, gateCheckLimit, gate)
-                if (tPass != null) {
-                    val passPos = pos + vel * tPass
-                    continuousEvents.add(
-                        TimedEvent(
-                            tPass,
-                            PhysicsEvent.GatePass(pos = passPos, xNorm = xNorm(passPos.x)),
-                        ),
-                    )
+            if (room.gates.isNotEmpty()) {
+                val gateCheckLimit = if (clearTime.isFinite()) clearTime else tNext
+                for (gate in room.gates) {
+                    val tPass = findGatePassTime(pos, vel, gateCheckLimit, gate)
+                    if (tPass != null) {
+                        val passPos = pos + vel * tPass
+                        if (continuousEvents == null) continuousEvents = ArrayList(2)
+                        continuousEvents.add(
+                            TimedEvent(
+                                tPass,
+                                PhysicsEvent.GatePass(pos = passPos, xNorm = xNorm(passPos.x)),
+                            ),
+                        )
+                    }
                 }
             }
 
-            continuousEvents.sortBy { it.t }
-            for (item in continuousEvents) {
-                events.add(item.event)
+            if (continuousEvents != null) {
+                if (continuousEvents.size > 1) {
+                    continuousEvents.sortBy { it.t }
+                }
+                for (item in continuousEvents) {
+                    addEvent(item.event)
+                }
             }
 
             if (clearTime.isFinite()) {
@@ -258,7 +287,7 @@ object PhysicsEngine {
                 addPathPoint(pos)
                 finished = true
                 cleared = true
-                events.add(PhysicsEvent.ShotEnded(cleared = true))
+                addEvent(PhysicsEvent.ShotEnded(cleared = true))
                 break
             }
 
@@ -278,24 +307,36 @@ object PhysicsEngine {
                 switchWins -> {
                     val sw = bestSwitch!!.trigger
                     addPathPoint(pos)
-                    toggledSwitchIds.add(sw.id)
-                    val newlySolidIds = mutableSetOf<String>()
-                    for (wallId in sw.targetWallIds) {
-                        if (solidToggleWallIds.contains(wallId)) {
-                            solidToggleWallIds.remove(wallId)
-                        } else {
-                            solidToggleWallIds.add(wallId)
-                            newlySolidIds.add(wallId)
+                    val mutableSwitches = toggledSwitchIdsMutable ?: toggledSwitchIds.toMutableSet().also {
+                        toggledSwitchIdsMutable = it
+                        toggledSwitchIds = it
+                    }
+                    mutableSwitches.add(sw.id)
+
+                    var newlySolidIds: MutableSet<String>? = null
+                    if (sw.targetWallIds.isNotEmpty()) {
+                        val mutableWalls = solidToggleWallIdsMutable ?: solidToggleWallIds.toMutableSet().also {
+                            solidToggleWallIdsMutable = it
+                            solidToggleWallIds = it
+                        }
+                        for (wallId in sw.targetWallIds) {
+                            if (mutableWalls.contains(wallId)) {
+                                mutableWalls.remove(wallId)
+                            } else {
+                                mutableWalls.add(wallId)
+                                if (newlySolidIds == null) newlySolidIds = HashSet(sw.targetWallIds.size)
+                                newlySolidIds.add(wallId)
+                            }
                         }
                     }
-                    events.add(
+                    addEvent(
                         PhysicsEvent.SwitchTriggered(
                             id = sw.id,
                             pos = sw.center,
                             xNorm = xNorm(sw.center.x),
                         ),
                     )
-                    if (newlySolidIds.isNotEmpty()) {
+                    if (newlySolidIds != null) {
                         pos = depenetrateToggleWalls(pos, vel, room, newlySolidIds)
                         addPathPoint(pos)
                     }
@@ -309,7 +350,7 @@ object PhysicsEngine {
                     addPathPoint(toPos)
                     pos = toPos
                     portalCooldownId = portal.pair.id
-                    events.add(
+                    addEvent(
                         PhysicsEvent.PortalWarp(
                             pairId = portal.pair.id,
                             from = fromPos,
@@ -332,8 +373,8 @@ object PhysicsEngine {
                         )
                         return AdvanceResult(
                             state = previewState,
-                            events = events,
-                            pathPoints = pathPoints,
+                            events = events ?: emptyList(),
+                            pathPoints = pathPoints ?: emptyList(),
                             firstPortalFrom = fromPos,
                         )
                     }
@@ -349,7 +390,7 @@ object PhysicsEngine {
                         SolidKind.STONE -> PhysicsEvent.StoneBounce(impactPos, xN)
                         SolidKind.GATE -> PhysicsEvent.GateBounce(impactPos, xN)
                     }
-                    events.add(bounceEvent)
+                    addEvent(bounceEvent)
 
                     vel = vel.reflect(hit.normal).normalized() * PhysicsConstants.LAUNCH_SPEED
                     val pushDist = hit.penetration + EPSILON
@@ -371,8 +412,8 @@ object PhysicsEngine {
                         )
                         return AdvanceResult(
                             state = previewState,
-                            events = events,
-                            pathPoints = pathPoints,
+                            events = events ?: emptyList(),
+                            pathPoints = pathPoints ?: emptyList(),
                             firstBounce = SolidHitWithPos(impactPos, hit),
                         )
                     }
@@ -381,7 +422,7 @@ object PhysicsEngine {
                         finished = true
                         cleared = false
                         addPathPoint(pos)
-                        events.add(PhysicsEvent.ShotEnded(cleared = false))
+                        addEvent(PhysicsEvent.ShotEnded(cleared = false))
                         break
                     }
                 }
@@ -396,7 +437,7 @@ object PhysicsEngine {
         if (!finished && elapsed >= PhysicsConstants.MAX_FLIGHT_SECONDS - 1e-6f) {
             finished = true
             cleared = false
-            events.add(PhysicsEvent.ShotEnded(cleared = false))
+            addEvent(PhysicsEvent.ShotEnded(cleared = false))
         }
 
         val finalState = PuckState(
@@ -411,7 +452,7 @@ object PhysicsEngine {
             finished = finished,
             cleared = cleared,
         )
-        return AdvanceResult(finalState, events, pathPoints)
+        return AdvanceResult(finalState, events ?: emptyList(), pathPoints ?: emptyList())
     }
 
     private fun refreshPortalCooldown(pos: Vec2, room: Room, cooldownId: String?): String? {
@@ -472,10 +513,14 @@ object PhysicsEngine {
 
         fun consider(candidate: SegmentHit?, kind: SolidKind) {
             if (candidate == null) return
-            val hit = SolidHit(candidate.t, candidate.normal, candidate.penetration, kind)
-            if (isBetterHit(hit, best, vel)) {
-                best = hit
+            val current = best
+            if (current != null) {
+                val diff = candidate.t - current.t
+                if (diff > 1e-5f) return
+                // Tie-break at simultaneous impacts: prefer more head-on surface normal.
+                if (diff >= -1e-5f && vel.dot(candidate.normal) >= vel.dot(current.normal)) return
             }
+            best = SolidHit(candidate.t, candidate.normal, candidate.penetration, kind)
         }
 
         for (wall in boundaryWalls) {
@@ -506,15 +551,6 @@ object PhysicsEngine {
         }
 
         return best
-    }
-
-    private fun isBetterHit(candidate: SolidHit, current: SolidHit?, vel: Vec2): Boolean {
-        if (current == null) return true
-        val diff = candidate.t - current.t
-        if (diff < -1e-5f) return true
-        if (diff > 1e-5f) return false
-        // Tie-break at simultaneous impacts: prefer more head-on surface normal.
-        return vel.dot(candidate.normal) < vel.dot(current.normal)
     }
 
     private fun findEarliestSwitch(
@@ -567,13 +603,17 @@ object PhysicsEngine {
         hitChimeIds: Set<String>,
     ): List<Pair<Float, ChimeTarget>> {
         val triggerRadius = PhysicsConstants.PUCK_RADIUS + PhysicsConstants.CHIME_RADIUS
-        val hits = mutableListOf<Pair<Float, ChimeTarget>>()
+        var hits: MutableList<Pair<Float, ChimeTarget>>? = null
         for (chime in room.chimes) {
             if (chime.id in hitChimeIds) continue
             val t = sweepTriggerEntryTime(pos, vel, maxDt, chime.center, triggerRadius) ?: continue
+            if (hits == null) hits = ArrayList(2)
             hits.add(t to chime)
         }
-        hits.sortBy { it.first }
+        if (hits == null) return emptyList()
+        if (hits.size > 1) {
+            hits.sortBy { it.first }
+        }
         return hits
     }
 
@@ -584,23 +624,19 @@ object PhysicsEngine {
         gate: OneWayGate,
     ): Float? {
         if (vel.dot(gate.passNormal) <= 0f) return null
-        val seg = gate.b - gate.a
-        val lenSq = seg.lengthSquared()
-        if (lenSq < 1e-8f) return null
-        val len = sqrt(lenSq)
-        val tangent = seg / len
-        val nRaw = Vec2(-tangent.y, tangent.x)
-        val passDir = gate.passNormal.normalized()
-        val nPlane = if (nRaw.dot(passDir) >= 0f) nRaw else -nRaw
+        val len = gate.length
+        if (len <= 0f) return null
+        val nPlane = gate.passPlaneNormal
 
         val vn = vel.dot(nPlane)
         if (vn <= 1e-6f) return null
-        val d0 = (pos - gate.a).dot(nPlane)
+        val d0 = (pos.x - gate.a.x) * nPlane.x + (pos.y - gate.a.y) * nPlane.y
         val d1 = d0 + vn * maxDt
         if (d0 <= 0f && d1 > 0f) {
             val tCross = (-d0 / vn).coerceIn(0f, maxDt)
-            val crossPos = pos + vel * tCross
-            val u = (crossPos - gate.a).dot(tangent)
+            val crossX = pos.x + vel.x * tCross
+            val crossY = pos.y + vel.y * tCross
+            val u = (crossX - gate.a.x) * gate.tangent.x + (crossY - gate.a.y) * gate.tangent.y
             if (u in 0f..len) {
                 return tCross
             }
@@ -702,14 +738,16 @@ object PhysicsEngine {
             }
         }
 
-        // 2. Endpoint rounded caps.
-        val capA = sweepCircleVsCircle(pos, vel, maxDt, a, radius)
-        if (capA != null && (best == null || capA.t < best.t)) {
-            best = capA
-        }
-        val capB = sweepCircleVsCircle(pos, vel, maxDt, b, radius)
-        if (capB != null && (best == null || capB.t < best.t)) {
-            best = capB
+        // 2. Endpoint rounded caps (skip when parallel body hit already occurs at t == 0f).
+        if (best == null || best.t > 0f) {
+            val capA = sweepCircleVsCircle(pos, vel, maxDt, a, radius)
+            if (capA != null && (best == null || capA.t < best.t)) {
+                best = capA
+            }
+            val capB = sweepCircleVsCircle(pos, vel, maxDt, b, radius)
+            if (capB != null && (best == null || capB.t < best.t)) {
+                best = capB
+            }
         }
 
         return best

@@ -8,10 +8,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
-import com.hibiki.app.physics.Vec2
 import com.hibiki.app.ui.game.Ripple
 import com.hibiki.app.ui.game.RippleKind
 import com.hibiki.app.ui.theme.HibikiPalette
+import kotlin.math.abs
+import kotlin.math.min
+
+/**
+ * Dirty-check holder for [HibikiShaders.updateRippleShader] so palette colors and scale
+ * are uploaded only when `(palette, scale)` changes rather than allocating every 120Hz frame.
+ */
+class RippleShaderCache {
+    internal var lastScale: Float = -1f
+    internal var lastPalette: HibikiPalette? = null
+    internal var lastActiveSlots: Int = HibikiShaders.MAX_RIPPLE_SLOTS
+}
 
 /**
  * Procedural AGSL RuntimeShader definitions for API 33+ (Android 13+),
@@ -37,7 +48,6 @@ object HibikiShaders {
         playfieldTopLeft: Offset,
         playfieldSize: Size,
         playfieldCornerRadiusPx: Float,
-        tilt: Vec2,
         palette: HibikiPalette,
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
@@ -48,7 +58,6 @@ object HibikiShaders {
                 playfieldTopLeft = playfieldTopLeft,
                 playfieldSize = playfieldSize,
                 playfieldCornerRadiusPx = playfieldCornerRadiusPx,
-                tilt = tilt,
                 palette = palette,
             )
             true
@@ -57,6 +66,7 @@ object HibikiShaders {
 
     fun updateRippleShader(
         shader: RuntimeShader,
+        cache: RippleShaderCache,
         scale: Float,
         offsetX: Float,
         offsetY: Float,
@@ -67,6 +77,7 @@ object HibikiShaders {
         return runCatching {
             Api33Shaders.updateRipples(
                 shader = shader,
+                cache = cache,
                 scale = scale,
                 offsetX = offsetX,
                 offsetY = offsetY,
@@ -87,7 +98,6 @@ object HibikiShaders {
             playfieldTopLeft: Offset,
             playfieldSize: Size,
             playfieldCornerRadiusPx: Float,
-            tilt: Vec2,
             palette: HibikiPalette,
         ) {
             shader.setFloatUniform("uResolution", canvasSize.width, canvasSize.height)
@@ -101,44 +111,53 @@ object HibikiShaders {
             shader.setFloatUniform("uPlayfieldRadius", playfieldCornerRadiusPx)
             shader.setColorUniform("uBaseColor", palette.background.toFrameworkColor())
             shader.setColorUniform("uPlayfieldColor", palette.playfield.toFrameworkColor())
-            shader.setFloatUniform("uTilt", tilt.x.coerceIn(-1f, 1f), tilt.y.coerceIn(-1f, 1f))
             shader.setFloatUniform("uIsDark", if (palette.isDark) 1f else 0f)
         }
 
         fun updateRipples(
             shader: RuntimeShader,
+            cache: RippleShaderCache,
             scale: Float,
             offsetX: Float,
             offsetY: Float,
             ripples: List<Ripple>,
             palette: HibikiPalette,
         ) {
-            shader.setFloatUniform("uScale", scale)
-            shader.setColorUniform("uWallColor", palette.ink.toFrameworkColor())
-            shader.setColorUniform("uStoneColor", palette.ink.toFrameworkColor())
-            shader.setColorUniform("uChimeColor", palette.chimeLitGold.toFrameworkColor())
-            shader.setColorUniform("uPortalColor", palette.portalIndigo.toFrameworkColor())
-            shader.setColorUniform("uClearColor", palette.chimeLitGold.toFrameworkColor())
-
-            for (slot in 0 until MAX_RIPPLE_SLOTS) {
-                val uniformName = RIPPLE_UNIFORM_NAMES[slot]
-                if (slot < ripples.size) {
-                    val r = ripples[slot]
-                    val cx = offsetX + r.pos.x * scale
-                    val cy = offsetY + r.pos.y * scale
-                    val progress = (r.ageSec / r.maxAgeSec.coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
-                    val kindFloat = when (r.kind) {
-                        RippleKind.WALL -> 0f
-                        RippleKind.STONE -> 1f
-                        RippleKind.CHIME -> 2f
-                        RippleKind.PORTAL -> 3f
-                        RippleKind.CLEAR -> 4f
-                    }
-                    shader.setFloatUniform(uniformName, cx, cy, progress, kindFloat)
-                } else {
-                    shader.setFloatUniform(uniformName, 0f, 0f, -1f, 0f)
-                }
+            if (cache.lastScale <= 0f || abs(scale - cache.lastScale) >= 1e-4f) {
+                shader.setFloatUniform("uScale", scale)
+                cache.lastScale = scale
             }
+            if (palette != cache.lastPalette) {
+                val inkColor = palette.ink.toFrameworkColor()
+                val goldColor = palette.chimeLitGold.toFrameworkColor()
+                val portalColor = palette.portalIndigo.toFrameworkColor()
+                shader.setColorUniform("uWallColor", inkColor)
+                shader.setColorUniform("uStoneColor", inkColor)
+                shader.setColorUniform("uChimeColor", goldColor)
+                shader.setColorUniform("uPortalColor", portalColor)
+                shader.setColorUniform("uClearColor", goldColor)
+                cache.lastPalette = palette
+            }
+
+            val activeCount = min(ripples.size, MAX_RIPPLE_SLOTS)
+            for (slot in 0 until activeCount) {
+                val r = ripples[slot]
+                val cx = offsetX + r.pos.x * scale
+                val cy = offsetY + r.pos.y * scale
+                val progress = (r.ageSec / r.maxAgeSec.coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
+                val kindFloat = when (r.kind) {
+                    RippleKind.WALL -> 0f
+                    RippleKind.STONE -> 1f
+                    RippleKind.CHIME -> 2f
+                    RippleKind.PORTAL -> 3f
+                    RippleKind.CLEAR -> 4f
+                }
+                shader.setFloatUniform(RIPPLE_UNIFORM_NAMES[slot], cx, cy, progress, kindFloat)
+            }
+            for (slot in activeCount until cache.lastActiveSlots) {
+                shader.setFloatUniform(RIPPLE_UNIFORM_NAMES[slot], 0f, 0f, -1f, 0f)
+            }
+            cache.lastActiveSlots = activeCount
         }
 
         private fun Color.toFrameworkColor(): android.graphics.Color {
@@ -178,7 +197,6 @@ object HibikiShaders {
         uniform float uPlayfieldRadius;
         layout(color) uniform half4 uBaseColor;
         layout(color) uniform half4 uPlayfieldColor;
-        uniform float2 uTilt;
         uniform float uIsDark;
 
         float hash21(float2 p) {
@@ -213,7 +231,7 @@ object HibikiShaders {
             float fiberA = valueNoise(float2(p.x * 38.0 + p.y * 7.0, p.y * 135.0)) - 0.5;
             float fiberB = valueNoise(float2(p.x * 125.0, p.y * 36.0 - p.x * 6.0)) - 0.5;
             float fibers = fiberA * 0.55 + fiberB * 0.45;
-            float wash = valueNoise(p * 3.4 + uTilt * 0.08) - 0.5;
+            float wash = valueNoise(p * 3.4) - 0.5;
 
             float2 pfCenter = (uPlayfieldBounds.xy + uPlayfieldBounds.zw) * 0.5;
             float2 pfHalf = max((uPlayfieldBounds.zw - uPlayfieldBounds.xy) * 0.5, float2(1.0, 1.0));
@@ -222,7 +240,7 @@ object HibikiShaders {
 
             half3 base = mix(uBaseColor.rgb, uPlayfieldColor.rgb, half(inPlayfield));
 
-            float2 centered = uv - float2(0.5, 0.5) - uTilt * 0.03;
+            float2 centered = uv - float2(0.5, 0.5);
             float radial = length(centered * float2(1.0, 1.15));
             float vignette = smoothstep(0.28, 0.95, radial);
 

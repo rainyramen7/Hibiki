@@ -12,6 +12,20 @@ import kotlin.math.sin
 object ChimeSynth {
 
     const val DEFAULT_SAMPLE_RATE = 44100
+    const val BELL_DURATION_SEC = 0.85f
+    const val WOOD_TAP_DURATION_SEC = 0.09f
+    const val STONE_TOCK_DURATION_SEC = 0.11f
+    const val GATE_SNAP_DURATION_SEC = 0.08f
+    const val PORTAL_FIFTH_DURATION_SEC = 0.45f
+    const val CLEAR_CHORD_DURATION_SEC = 1.15f
+
+    fun expectedWavByteCount(
+        durationSec: Float,
+        sampleRate: Int = DEFAULT_SAMPLE_RATE,
+    ): Long {
+        val sampleCount = (durationSec * sampleRate).roundToInt().coerceAtLeast(1)
+        return 44L + sampleCount * 2L
+    }
 
     /**
      * Japanese Yo pentatonic scale across two octaves (D4..B5).
@@ -60,7 +74,7 @@ object ChimeSynth {
      */
     fun synthesizeBellPcm(
         freqHz: Float,
-        durationSec: Float = 0.85f,
+        durationSec: Float = BELL_DURATION_SEC,
         sampleRate: Int = DEFAULT_SAMPLE_RATE,
     ): ShortArray {
         val partials = listOf(
@@ -90,7 +104,7 @@ object ChimeSynth {
         )
         return renderAdditive(
             partials = partials,
-            durationSec = 0.09f,
+            durationSec = WOOD_TAP_DURATION_SEC,
             sampleRate = sampleRate,
             attackSec = 0.0015f,
             fadeOutSec = 0.012f,
@@ -109,7 +123,7 @@ object ChimeSynth {
         )
         return renderAdditive(
             partials = partials,
-            durationSec = 0.11f,
+            durationSec = STONE_TOCK_DURATION_SEC,
             sampleRate = sampleRate,
             attackSec = 0.002f,
             fadeOutSec = 0.015f,
@@ -128,7 +142,7 @@ object ChimeSynth {
         )
         return renderAdditive(
             partials = partials,
-            durationSec = 0.08f,
+            durationSec = GATE_SNAP_DURATION_SEC,
             sampleRate = sampleRate,
             attackSec = 0.001f,
             fadeOutSec = 0.010f,
@@ -148,7 +162,7 @@ object ChimeSynth {
         )
         return renderAdditive(
             partials = partials,
-            durationSec = 0.45f,
+            durationSec = PORTAL_FIFTH_DURATION_SEC,
             sampleRate = sampleRate,
             attackSec = 0.006f,
             fadeOutSec = 0.030f,
@@ -169,7 +183,7 @@ object ChimeSynth {
         )
         return renderAdditive(
             partials = partials,
-            durationSec = 1.15f,
+            durationSec = CLEAR_CHORD_DURATION_SEC,
             sampleRate = sampleRate,
             attackSec = 0.010f,
             fadeOutSec = 0.060f,

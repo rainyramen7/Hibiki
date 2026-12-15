@@ -94,14 +94,15 @@ class ChimeSynthAndAudioTest {
     @Test
     fun allEventTimbresSynthesizeCleanly() {
         val timbres = listOf(
-            "WoodTap" to ChimeSynth.synthesizeWoodTapPcm(),
-            "StoneTock" to ChimeSynth.synthesizeStoneTockPcm(),
-            "GateSnap" to ChimeSynth.synthesizeGateSnapPcm(),
-            "PortalFifth" to ChimeSynth.synthesizePortalFifthPcm(),
-            "ClearChord" to ChimeSynth.synthesizeClearChordPcm(),
+            Triple("Bell440", ChimeSynth.BELL_DURATION_SEC, ChimeSynth.synthesizeBellPcm(440f)),
+            Triple("WoodTap", ChimeSynth.WOOD_TAP_DURATION_SEC, ChimeSynth.synthesizeWoodTapPcm()),
+            Triple("StoneTock", ChimeSynth.STONE_TOCK_DURATION_SEC, ChimeSynth.synthesizeStoneTockPcm()),
+            Triple("GateSnap", ChimeSynth.GATE_SNAP_DURATION_SEC, ChimeSynth.synthesizeGateSnapPcm()),
+            Triple("PortalFifth", ChimeSynth.PORTAL_FIFTH_DURATION_SEC, ChimeSynth.synthesizePortalFifthPcm()),
+            Triple("ClearChord", ChimeSynth.CLEAR_CHORD_DURATION_SEC, ChimeSynth.synthesizeClearChordPcm()),
         )
 
-        timbres.forEach { (name, pcm) ->
+        timbres.forEach { (name, durationSec, pcm) ->
             assertTrue("$name PCM must be non-empty", pcm.isNotEmpty())
             val peak = pcm.maxOf { abs(it.toInt()) }
             assertTrue("$name PCM must be non-silent (peak=$peak)", peak > 1000)
@@ -110,6 +111,11 @@ class ChimeSynthAndAudioTest {
 
             val wav = ChimeSynth.encodeWav(pcm)
             assertEquals("$name WAV length mismatch", 44 + pcm.size * 2, wav.size)
+            assertEquals(
+                "$name expectedWavByteCount mismatch",
+                ChimeSynth.expectedWavByteCount(durationSec),
+                wav.size.toLong(),
+            )
             assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
             assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
         }

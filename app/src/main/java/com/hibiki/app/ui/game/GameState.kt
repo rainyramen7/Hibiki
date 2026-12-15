@@ -45,10 +45,14 @@ data class GameUiState(
     val ripples: List<Ripple> = emptyList(),
 ) {
     /**
-     * False only when idle with no active ripples so LTPO displays can drop refresh rate.
+     * True only during time-based animations (flight, reset, clear) or while ripples remain active
+     * so static Idle and pointer-driven Aiming frames let LTPO displays drop refresh rate.
      */
     val isAnimationActive: Boolean
-        get() = phase !is PlayPhase.Idle || ripples.isNotEmpty()
+        get() = phase is PlayPhase.InFlight ||
+            phase is PlayPhase.Resetting ||
+            phase is PlayPhase.Cleared ||
+            ripples.isNotEmpty()
 }
 
 data class ReduceResult(
@@ -171,15 +175,14 @@ object GameReducer {
             return ReduceResult(state)
         }
         val dt = dtSec.coerceIn(0f, MAX_DT_SEC)
-        val agedRipples = state.ripples.mapNotNull { ripple ->
-            val nextAge = ripple.ageSec + dt
-            if (nextAge >= ripple.maxAgeSec) null else ripple.copy(ageSec = nextAge)
-        }
+        val agedRipples = ageRipples(state.ripples, dt)
 
         return when (val phase = state.phase) {
-            is PlayPhase.Idle, is PlayPhase.Aiming -> ReduceResult(
-                state = state.copy(ripples = agedRipples),
-            )
+            is PlayPhase.Idle, is PlayPhase.Aiming -> if (state.ripples.isEmpty() && agedRipples.isEmpty()) {
+                ReduceResult(state)
+            } else {
+                ReduceResult(state = state.copy(ripples = agedRipples))
+            }
 
             is PlayPhase.Resetting -> {
                 val nextProgress = phase.progress + dt / RESET_DURATION_SEC
@@ -211,6 +214,21 @@ object GameReducer {
         }
     }
 
+    private fun ageRipples(ripples: List<Ripple>, dt: Float): List<Ripple> {
+        if (ripples.isEmpty()) return emptyList()
+        var aged: MutableList<Ripple>? = null
+        for (ripple in ripples) {
+            val nextAge = ripple.ageSec + dt
+            if (nextAge < ripple.maxAgeSec) {
+                if (aged == null) {
+                    aged = ArrayList(ripples.size)
+                }
+                aged.add(ripple.copy(ageSec = nextAge))
+            }
+        }
+        return aged ?: emptyList()
+    }
+
     private fun stepInFlight(
         state: GameUiState,
         phase: PlayPhase.InFlight,
@@ -218,9 +236,7 @@ object GameReducer {
         agedRipples: List<Ripple>,
     ): ReduceResult {
         val output = PhysicsEngine.step(phase.puck, state.room, dt)
-        val nextTrail = appendTrail(phase.trail, output.pathPoints, output.state.pos)
-        val newRipples = output.events.flatMap { event -> eventToRipples(event, output.state.pos) }
-        val combinedRipples = (agedRipples + newRipples).takeLast(MAX_RIPPLES)
+        val combinedRipples = mergeRipples(agedRipples, output.events, output.state.pos)
 
         return when {
             output.state.cleared -> ReduceResult(
@@ -238,13 +254,16 @@ object GameReducer {
                 ),
                 events = output.events,
             )
-            else -> ReduceResult(
-                state = state.copy(
-                    phase = PlayPhase.InFlight(puck = output.state, trail = nextTrail),
-                    ripples = combinedRipples,
-                ),
-                events = output.events,
-            )
+            else -> {
+                val nextTrail = appendTrail(phase.trail, output.pathPoints, output.state.pos)
+                ReduceResult(
+                    state = state.copy(
+                        phase = PlayPhase.InFlight(puck = output.state, trail = nextTrail),
+                        ripples = combinedRipples,
+                    ),
+                    events = output.events,
+                )
+            }
         }
     }
 
@@ -253,40 +272,110 @@ object GameReducer {
         pathPoints: List<Vec2>,
         currentPos: Vec2,
     ): List<Vec2> {
-        val combined = existing.toMutableList()
+        var lastPt = existing.lastOrNull()
+        var newCount = 0
         for (pt in pathPoints) {
-            if (combined.lastOrNull() != pt) {
-                combined.add(pt)
+            if (pt != lastPt) {
+                newCount++
+                lastPt = pt
             }
         }
-        if (combined.lastOrNull() != currentPos) {
-            combined.add(currentPos)
+        val addCurrent = currentPos != lastPt
+        if (addCurrent) {
+            newCount++
         }
-        return if (combined.size > MAX_TRAIL_POINTS) {
-            combined.takeLast(MAX_TRAIL_POINTS)
-        } else {
-            combined
+        if (newCount == 0) return existing
+
+        val total = existing.size + newCount
+        val dropCount = (total - MAX_TRAIL_POINTS).coerceAtLeast(0)
+        val out = ArrayList<Vec2>(total - dropCount)
+
+        for (i in dropCount until existing.size) {
+            out.add(existing[i])
         }
+
+        var newSkip = (dropCount - existing.size).coerceAtLeast(0)
+        var trackLast = existing.lastOrNull()
+        for (pt in pathPoints) {
+            if (pt != trackLast) {
+                trackLast = pt
+                if (newSkip > 0) {
+                    newSkip--
+                } else {
+                    out.add(pt)
+                }
+            }
+        }
+        if (addCurrent && newSkip == 0) {
+            out.add(currentPos)
+        }
+        return out
     }
 
-    private fun eventToRipples(event: PhysicsEvent, endPos: Vec2): List<Ripple> = when (event) {
-        is PhysicsEvent.WallBounce -> listOf(Ripple(event.pos, 0f, 0.55f, RippleKind.WALL))
-        is PhysicsEvent.GateBounce -> listOf(Ripple(event.pos, 0f, 0.55f, RippleKind.WALL))
-        is PhysicsEvent.StoneBounce -> listOf(Ripple(event.pos, 0f, 0.60f, RippleKind.STONE))
-        is PhysicsEvent.SwitchTriggered -> listOf(Ripple(event.pos, 0f, 0.60f, RippleKind.STONE))
-        is PhysicsEvent.ChimeHit -> listOf(
-            Ripple(event.pos, 0f, if (event.isFinal) 0.90f else 0.75f, RippleKind.CHIME),
-        )
-        is PhysicsEvent.PortalWarp -> listOf(
-            Ripple(event.from, 0f, 0.65f, RippleKind.PORTAL),
-            Ripple(event.to, 0f, 0.65f, RippleKind.PORTAL),
-        )
-        is PhysicsEvent.ShotEnded -> if (event.cleared) {
-            listOf(Ripple(endPos, 0f, 0.95f, RippleKind.CLEAR))
-        } else {
-            emptyList()
+    private fun mergeRipples(
+        agedRipples: List<Ripple>,
+        events: List<PhysicsEvent>,
+        endPos: Vec2,
+    ): List<Ripple> {
+        if (events.isEmpty()) return agedRipples
+        var added: MutableList<Ripple>? = null
+        for (event in events) {
+            added = appendEventRipples(added, event, endPos)
         }
-        is PhysicsEvent.GatePass -> emptyList()
+        if (added == null) return agedRipples
+
+        val total = agedRipples.size + added.size
+        if (total <= MAX_RIPPLES) {
+            if (agedRipples.isEmpty()) return added
+            val out = ArrayList<Ripple>(total)
+            out.addAll(agedRipples)
+            out.addAll(added)
+            return out
+        }
+
+        val skip = total - MAX_RIPPLES
+        val out = ArrayList<Ripple>(MAX_RIPPLES)
+        for (i in skip until agedRipples.size) {
+            out.add(agedRipples[i])
+        }
+        val addedStart = (skip - agedRipples.size).coerceAtLeast(0)
+        for (i in addedStart until added.size) {
+            out.add(added[i])
+        }
+        return out
+    }
+
+    private fun appendEventRipples(
+        dst: MutableList<Ripple>?,
+        event: PhysicsEvent,
+        endPos: Vec2,
+    ): MutableList<Ripple>? {
+        return when (event) {
+            is PhysicsEvent.WallBounce ->
+                (dst ?: ArrayList(2)).apply { add(Ripple(event.pos, 0f, 0.55f, RippleKind.WALL)) }
+            is PhysicsEvent.GateBounce ->
+                (dst ?: ArrayList(2)).apply { add(Ripple(event.pos, 0f, 0.55f, RippleKind.WALL)) }
+            is PhysicsEvent.StoneBounce ->
+                (dst ?: ArrayList(2)).apply { add(Ripple(event.pos, 0f, 0.60f, RippleKind.STONE)) }
+            is PhysicsEvent.SwitchTriggered ->
+                (dst ?: ArrayList(2)).apply { add(Ripple(event.pos, 0f, 0.60f, RippleKind.STONE)) }
+            is PhysicsEvent.ChimeHit ->
+                (dst ?: ArrayList(2)).apply {
+                    add(Ripple(event.pos, 0f, if (event.isFinal) 0.90f else 0.75f, RippleKind.CHIME))
+                }
+            is PhysicsEvent.PortalWarp ->
+                (dst ?: ArrayList(2)).apply {
+                    add(Ripple(event.from, 0f, 0.65f, RippleKind.PORTAL))
+                    add(Ripple(event.to, 0f, 0.65f, RippleKind.PORTAL))
+                }
+            is PhysicsEvent.ShotEnded ->
+                if (event.cleared) {
+                    (dst ?: ArrayList(2)).apply { add(Ripple(endPos, 0f, 0.95f, RippleKind.CLEAR)) }
+                } else {
+                    dst
+                }
+            is PhysicsEvent.GatePass -> dst
+        }
     }
 
     private fun angleBucket(angleRad: Float): Int {
