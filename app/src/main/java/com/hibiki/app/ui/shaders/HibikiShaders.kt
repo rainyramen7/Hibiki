@@ -39,38 +39,42 @@ object HibikiShaders {
         playfieldCornerRadiusPx: Float,
         tilt: Vec2,
         palette: HibikiPalette,
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        Api33Shaders.updatePaperInk(
-            shader = shader,
-            canvasSize = canvasSize,
-            playfieldTopLeft = playfieldTopLeft,
-            playfieldSize = playfieldSize,
-            playfieldCornerRadiusPx = playfieldCornerRadiusPx,
-            tilt = tilt,
-            palette = palette,
-        )
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        return runCatching {
+            Api33Shaders.updatePaperInk(
+                shader = shader,
+                canvasSize = canvasSize,
+                playfieldTopLeft = playfieldTopLeft,
+                playfieldSize = playfieldSize,
+                playfieldCornerRadiusPx = playfieldCornerRadiusPx,
+                tilt = tilt,
+                palette = palette,
+            )
+            true
+        }.getOrDefault(false)
     }
 
     fun updateRippleShader(
         shader: RuntimeShader,
-        canvasSize: Size,
         scale: Float,
         offsetX: Float,
         offsetY: Float,
         ripples: List<Ripple>,
         palette: HibikiPalette,
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        Api33Shaders.updateRipples(
-            shader = shader,
-            canvasSize = canvasSize,
-            scale = scale,
-            offsetX = offsetX,
-            offsetY = offsetY,
-            ripples = ripples,
-            palette = palette,
-        )
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        return runCatching {
+            Api33Shaders.updateRipples(
+                shader = shader,
+                scale = scale,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                ripples = ripples,
+                palette = palette,
+            )
+            true
+        }.getOrDefault(false)
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -103,14 +107,12 @@ object HibikiShaders {
 
         fun updateRipples(
             shader: RuntimeShader,
-            canvasSize: Size,
             scale: Float,
             offsetX: Float,
             offsetY: Float,
             ripples: List<Ripple>,
             palette: HibikiPalette,
         ) {
-            shader.setFloatUniform("uResolution", canvasSize.width, canvasSize.height)
             shader.setFloatUniform("uScale", scale)
             shader.setColorUniform("uWallColor", palette.ink.toFrameworkColor())
             shader.setColorUniform("uStoneColor", palette.ink.toFrameworkColor())
@@ -244,7 +246,6 @@ object HibikiShaders {
     """
 
     private const val RIPPLE_AGSL = """
-        uniform float2 uResolution;
         uniform float uScale;
         uniform float4 uRipple0;
         uniform float4 uRipple1;

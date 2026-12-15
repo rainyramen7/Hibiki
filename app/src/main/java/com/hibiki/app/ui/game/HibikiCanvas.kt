@@ -141,27 +141,33 @@ fun HibikiCanvas(
                     val pointerId = down.id
                     val startPos = Vec2(down.position.x, down.position.y)
                     currentOnDragStart(startPos)
+                    var cancelOnExit = true
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == pointerId }
-                        if (change == null) {
-                            // Pointer cancelled unexpectedly: retract into dead zone so it does not fire.
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (!change.isConsumed) {
+                                    change.consume()
+                                    cancelOnExit = false
+                                    currentOnDragEnd()
+                                }
+                                break
+                            }
+                            if (change.positionChanged() && !change.isConsumed) {
+                                change.consume()
+                                currentOnDragMove(
+                                    Vec2(change.position.x, change.position.y),
+                                    currentCancelRadiusPx,
+                                )
+                            }
+                        }
+                    } finally {
+                        if (cancelOnExit) {
+                            // Retract into dead zone so system cancel or coroutine exit never launches.
                             currentOnDragMove(startPos, currentCancelRadiusPx)
                             currentOnDragEnd()
-                            break
-                        }
-                        if (!change.pressed) {
-                            change.consume()
-                            currentOnDragEnd()
-                            break
-                        }
-                        if (change.positionChanged()) {
-                            change.consume()
-                            currentOnDragMove(
-                                Vec2(change.position.x, change.position.y),
-                                currentCancelRadiusPx,
-                            )
                         }
                     }
                 }
@@ -183,7 +189,9 @@ fun HibikiCanvas(
         val playCornerRadiusPx = 3.dp.toPx()
 
         // 1. Paper / Sumi background surface + playfield inset & frame
-        if (paperShader != null && paperBrush != null) {
+        if (
+            paperShader != null &&
+            paperBrush != null &&
             HibikiShaders.updatePaperInkShader(
                 shader = paperShader,
                 canvasSize = size,
@@ -193,6 +201,7 @@ fun HibikiCanvas(
                 tilt = tilt,
                 palette = palette,
             )
+        ) {
             drawRect(brush = paperBrush)
         } else {
             drawRect(color = palette.background)
@@ -213,16 +222,18 @@ fun HibikiCanvas(
 
         // 2. Ink-in-water ripple overlay
         if (state.ripples.isNotEmpty()) {
-            if (rippleShader != null && rippleBrush != null) {
+            if (
+                rippleShader != null &&
+                rippleBrush != null &&
                 HibikiShaders.updateRippleShader(
                     shader = rippleShader,
-                    canvasSize = size,
                     scale = viewport.scale,
                     offsetX = viewport.offsetX,
                     offsetY = viewport.offsetY,
                     ripples = state.ripples,
                     palette = palette,
                 )
+            ) {
                 drawRect(brush = rippleBrush)
             } else {
                 drawRipplesFallback(
