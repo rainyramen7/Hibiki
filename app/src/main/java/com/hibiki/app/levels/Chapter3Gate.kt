@@ -89,7 +89,7 @@ object Chapter3Gate {
             numberInChapter = 4,
             spawn = Vec2(240f, 1220f),
             chimes = listOf(
-                ChimeTarget("c1", Vec2(520f, 520f)),
+                ChimeTarget("c1", Vec2(556f, 430f)),
                 ChimeTarget("c2", Vec2(740f, 540f)),
                 ChimeTarget("c3", Vec2(880f, 380f)),
             ),
@@ -235,7 +235,7 @@ object Chapter3Gate {
             numberInChapter = 10,
             spawn = Vec2(500f, 1260f),
             chimes = listOf(
-                ChimeTarget("c1", Vec2(580f, 720f)),
+                ChimeTarget("c1", Vec2(590f, 680f)),
                 ChimeTarget("c2", Vec2(720f, 460f)),
                 ChimeTarget("c3", Vec2(340f, 420f)),
                 ChimeTarget("c4", Vec2(340f, 700f)),
@@ -256,7 +256,7 @@ object Chapter3Gate {
                 ToggleWall("w2", Vec2(640f, 260f), Vec2(820f, 440f), initiallySolid = false),
             ),
             switches = listOf(
-                SwitchTrigger("sw1", Vec2(580f, 740f), listOf("w1", "w2")),
+                SwitchTrigger("sw1", Vec2(570f, 805f), listOf("w1", "w2")),
             ),
         ),
     )

@@ -3,6 +3,7 @@ package com.hibiki.app.levels
 import com.hibiki.app.physics.PhysicsConstants
 import com.hibiki.app.physics.PhysicsEngine
 import com.hibiki.app.physics.PhysicsEvent
+import com.hibiki.app.physics.Room
 import com.hibiki.app.physics.Vec2
 import kotlin.math.PI
 import kotlin.math.sqrt
@@ -80,122 +81,161 @@ class RoomVerificationTest {
     @Test
     fun allGeometryFitsWithinLogicalArenaWithMargin() {
         val margin = 20f
+        val failures = mutableListOf<String>()
+
         for (room in RoomCatalog.rooms) {
             val tag = "Room ${room.id} (${RoomCatalog.formatRoomLabel(room)})"
 
-            assertTrue("$tag must have 2..5 chimes, had ${room.chimes.size}", room.chimes.size in 2..5)
-            assertEquals("$tag duplicate chime ids", room.chimes.size, room.chimes.map { it.id }.toSet().size)
-            assertEquals("$tag duplicate toggleWall ids", room.toggleWalls.size, room.toggleWalls.map { it.id }.toSet().size)
-            assertEquals("$tag duplicate switch ids", room.switches.size, room.switches.map { it.id }.toSet().size)
-            assertEquals("$tag duplicate portal ids", room.portals.size, room.portals.map { it.id }.toSet().size)
+            if (room.chimes.size !in 2..5) failures.add("$tag must have 2..5 chimes, had ${room.chimes.size}")
+            if (room.chimes.size != room.chimes.map { it.id }.toSet().size) failures.add("$tag duplicate chime ids")
+            if (room.toggleWalls.size != room.toggleWalls.map { it.id }.toSet().size) failures.add("$tag duplicate toggleWall ids")
+            if (room.switches.size != room.switches.map { it.id }.toSet().size) failures.add("$tag duplicate switch ids")
+            if (room.portals.size != room.portals.map { it.id }.toSet().size) failures.add("$tag duplicate portal ids")
 
-            assertInBounds(room.spawn, PhysicsConstants.PUCK_RADIUS + 4f, "$tag spawn")
+            checkInBounds(room.spawn, PhysicsConstants.PUCK_RADIUS + 4f, "$tag spawn", failures)
+            checkCircleClearOfObstacles(
+                center = room.spawn,
+                radius = PhysicsConstants.PUCK_RADIUS,
+                pad = 4f,
+                label = "$tag spawn",
+                room = room,
+                failures = failures,
+            )
 
             for (chime in room.chimes) {
-                assertInBounds(chime.center, PhysicsConstants.CHIME_RADIUS, "$tag chime ${chime.id}")
-                assertTrue(
-                    "$tag spawn overlaps chime ${chime.id}",
-                    room.spawn.distanceTo(chime.center) >= PhysicsConstants.PUCK_RADIUS + PhysicsConstants.CHIME_RADIUS + 4f,
+                checkInBounds(chime.center, PhysicsConstants.CHIME_RADIUS, "$tag chime ${chime.id}", failures)
+                checkCircleClearOfObstacles(
+                    center = chime.center,
+                    radius = PhysicsConstants.CHIME_RADIUS,
+                    pad = 2f,
+                    label = "$tag chime ${chime.id}",
+                    room = room,
+                    failures = failures,
                 )
-                for ((wIdx, wall) in room.walls.withIndex()) {
-                    assertTrue(
-                        "$tag chime ${chime.id} overlaps wall $wIdx",
-                        pointToSegmentDistance(chime.center, wall.a, wall.b) >= PhysicsConstants.CHIME_RADIUS + 2f,
-                    )
+                if (room.spawn.distanceTo(chime.center) < PhysicsConstants.PUCK_RADIUS + PhysicsConstants.CHIME_RADIUS + 4f) {
+                    failures.add("$tag spawn overlaps chime ${chime.id}")
                 }
-                for ((gIdx, gate) in room.gates.withIndex()) {
-                    assertTrue(
-                        "$tag chime ${chime.id} overlaps gate $gIdx",
-                        pointToSegmentDistance(chime.center, gate.a, gate.b) >= PhysicsConstants.CHIME_RADIUS + 2f,
-                    )
+                for (sw in room.switches) {
+                    if (chime.center.distanceTo(sw.center) < PhysicsConstants.CHIME_RADIUS + PhysicsConstants.SWITCH_RADIUS) {
+                        failures.add("$tag chime ${chime.id} overlaps switch ${sw.id}")
+                    }
                 }
-                for (tw in room.toggleWalls) {
-                    assertTrue(
-                        "$tag chime ${chime.id} overlaps toggleWall ${tw.id}",
-                        pointToSegmentDistance(chime.center, tw.a, tw.b) >= PhysicsConstants.CHIME_RADIUS + 2f,
-                    )
-                }
-                for ((sIdx, stone) in room.stones.withIndex()) {
-                    assertTrue(
-                        "$tag chime ${chime.id} overlaps stone $sIdx",
-                        chime.center.distanceTo(stone.center) >= PhysicsConstants.CHIME_RADIUS + stone.radius + 2f,
-                    )
+                for (portal in room.portals) {
+                    if (chime.center.distanceTo(portal.a) < PhysicsConstants.CHIME_RADIUS + PhysicsConstants.PORTAL_RADIUS) {
+                        failures.add("$tag chime ${chime.id} overlaps portal ${portal.id}.a")
+                    }
+                    if (chime.center.distanceTo(portal.b) < PhysicsConstants.CHIME_RADIUS + PhysicsConstants.PORTAL_RADIUS) {
+                        failures.add("$tag chime ${chime.id} overlaps portal ${portal.id}.b")
+                    }
                 }
             }
 
+            checkPairwiseMinDistance(
+                items = room.chimes.map { it.id to it.center },
+                minDist = PhysicsConstants.CHIME_RADIUS * 2f,
+                kindLabel = "$tag chime",
+                failures = failures,
+            )
+
             for ((idx, stone) in room.stones.withIndex()) {
-                assertTrue("$tag stone $idx radius must be positive", stone.radius > 0f)
-                assertInBounds(stone.center, stone.radius, "$tag stone $idx")
-                assertTrue(
-                    "$tag spawn overlaps stone $idx",
-                    room.spawn.distanceTo(stone.center) >= stone.radius + PhysicsConstants.PUCK_RADIUS + 4f,
-                )
+                if (stone.radius <= 0f) failures.add("$tag stone $idx radius must be positive")
+                checkInBounds(stone.center, stone.radius, "$tag stone $idx", failures)
+            }
+            for (i in room.stones.indices) {
+                for (j in i + 1 until room.stones.size) {
+                    if (room.stones[i].center.distanceTo(room.stones[j].center) < room.stones[i].radius + room.stones[j].radius + 2f) {
+                        failures.add("$tag stone $i overlaps stone $j")
+                    }
+                }
             }
 
             for ((idx, wall) in room.walls.withIndex()) {
-                assertInBounds(wall.a, 0f, "$tag wall $idx a")
-                assertInBounds(wall.b, 0f, "$tag wall $idx b")
-                assertTrue("$tag wall $idx degenerate", wall.a.distanceTo(wall.b) > 1f)
-                assertTrue(
-                    "$tag spawn overlaps wall $idx",
-                    pointToSegmentDistance(room.spawn, wall.a, wall.b) >= PhysicsConstants.PUCK_RADIUS + 4f,
-                )
+                checkInBounds(wall.a, 0f, "$tag wall $idx a", failures)
+                checkInBounds(wall.b, 0f, "$tag wall $idx b", failures)
+                if (wall.a.distanceTo(wall.b) <= 1f) failures.add("$tag wall $idx degenerate")
             }
 
             for ((idx, gate) in room.gates.withIndex()) {
-                assertInBounds(gate.a, 0f, "$tag gate $idx a")
-                assertInBounds(gate.b, 0f, "$tag gate $idx b")
-                assertTrue("$tag gate $idx degenerate", gate.a.distanceTo(gate.b) > 1f)
-                assertTrue("$tag gate $idx zero passNormal", gate.passNormal.lengthSquared() > 1e-4f)
-                assertTrue(
-                    "$tag spawn overlaps gate $idx",
-                    pointToSegmentDistance(room.spawn, gate.a, gate.b) >= PhysicsConstants.PUCK_RADIUS + 4f,
-                )
+                checkInBounds(gate.a, 0f, "$tag gate $idx a", failures)
+                checkInBounds(gate.b, 0f, "$tag gate $idx b", failures)
+                if (gate.a.distanceTo(gate.b) <= 1f) failures.add("$tag gate $idx degenerate")
+                if (gate.passNormal.lengthSquared() <= 1e-4f) failures.add("$tag gate $idx zero passNormal")
             }
 
             val toggleWallIds = room.toggleWalls.mapTo(HashSet()) { it.id }
             for (tw in room.toggleWalls) {
-                assertInBounds(tw.a, 0f, "$tag toggleWall ${tw.id} a")
-                assertInBounds(tw.b, 0f, "$tag toggleWall ${tw.id} b")
-                assertTrue("$tag toggleWall ${tw.id} degenerate", tw.a.distanceTo(tw.b) > 1f)
-                assertTrue(
-                    "$tag spawn overlaps toggleWall ${tw.id}",
-                    pointToSegmentDistance(room.spawn, tw.a, tw.b) >= PhysicsConstants.PUCK_RADIUS + 4f,
-                )
+                checkInBounds(tw.a, 0f, "$tag toggleWall ${tw.id} a", failures)
+                checkInBounds(tw.b, 0f, "$tag toggleWall ${tw.id} b", failures)
+                if (tw.a.distanceTo(tw.b) <= 1f) failures.add("$tag toggleWall ${tw.id} degenerate")
             }
 
             for (sw in room.switches) {
-                assertInBounds(sw.center, PhysicsConstants.SWITCH_RADIUS, "$tag switch ${sw.id}")
-                assertTrue(
-                    "$tag switch ${sw.id} should link 1..2 toggle walls, linked ${sw.targetWallIds.size}",
-                    sw.targetWallIds.size in 1..2,
-                )
-                for (targetId in sw.targetWallIds) {
-                    assertTrue("$tag switch ${sw.id} references unknown wall $targetId", targetId in toggleWallIds)
+                checkInBounds(sw.center, PhysicsConstants.SWITCH_RADIUS, "$tag switch ${sw.id}", failures)
+                if (sw.targetWallIds.size !in 1..2) {
+                    failures.add("$tag switch ${sw.id} should link 1..2 toggle walls, linked ${sw.targetWallIds.size}")
                 }
-                assertTrue(
-                    "$tag spawn overlaps switch ${sw.id}",
-                    room.spawn.distanceTo(sw.center) >= PhysicsConstants.PUCK_RADIUS + PhysicsConstants.SWITCH_RADIUS + 4f,
+                for (targetId in sw.targetWallIds) {
+                    if (targetId !in toggleWallIds) failures.add("$tag switch ${sw.id} references unknown wall $targetId")
+                }
+                if (room.spawn.distanceTo(sw.center) < PhysicsConstants.PUCK_RADIUS + PhysicsConstants.SWITCH_RADIUS + 4f) {
+                    failures.add("$tag spawn overlaps switch ${sw.id}")
+                }
+                checkCircleClearOfObstacles(
+                    center = sw.center,
+                    radius = PhysicsConstants.SWITCH_RADIUS,
+                    pad = 2f,
+                    label = "$tag switch ${sw.id}",
+                    room = room,
+                    failures = failures,
                 )
+                for (portal in room.portals) {
+                    if (sw.center.distanceTo(portal.a) < PhysicsConstants.SWITCH_RADIUS + PhysicsConstants.PORTAL_RADIUS) {
+                        failures.add("$tag switch ${sw.id} overlaps portal ${portal.id}.a")
+                    }
+                    if (sw.center.distanceTo(portal.b) < PhysicsConstants.SWITCH_RADIUS + PhysicsConstants.PORTAL_RADIUS) {
+                        failures.add("$tag switch ${sw.id} overlaps portal ${portal.id}.b")
+                    }
+                }
             }
 
+            checkPairwiseMinDistance(
+                items = room.switches.map { it.id to it.center },
+                minDist = PhysicsConstants.SWITCH_RADIUS * 2f,
+                kindLabel = "$tag switch",
+                failures = failures,
+            )
+
             for (portal in room.portals) {
-                assertInBounds(portal.a, PhysicsConstants.PORTAL_RADIUS, "$tag portal ${portal.id} a")
-                assertInBounds(portal.b, PhysicsConstants.PORTAL_RADIUS, "$tag portal ${portal.id} b")
-                assertTrue(
-                    "$tag portal ${portal.id} endpoints too close",
-                    portal.a.distanceTo(portal.b) > (PhysicsConstants.PORTAL_RADIUS + PhysicsConstants.PUCK_RADIUS + margin) * 2f,
-                )
-                assertTrue(
-                    "$tag spawn overlaps portal ${portal.id} a",
-                    room.spawn.distanceTo(portal.a) >= PhysicsConstants.PUCK_RADIUS + PhysicsConstants.PORTAL_RADIUS + 4f,
-                )
-                assertTrue(
-                    "$tag spawn overlaps portal ${portal.id} b",
-                    room.spawn.distanceTo(portal.b) >= PhysicsConstants.PUCK_RADIUS + PhysicsConstants.PORTAL_RADIUS + 4f,
-                )
+                checkInBounds(portal.a, PhysicsConstants.PORTAL_RADIUS, "$tag portal ${portal.id} a", failures)
+                checkInBounds(portal.b, PhysicsConstants.PORTAL_RADIUS, "$tag portal ${portal.id} b", failures)
+                if (portal.a.distanceTo(portal.b) <= (PhysicsConstants.PORTAL_RADIUS + PhysicsConstants.PUCK_RADIUS + margin) * 2f) {
+                    failures.add("$tag portal ${portal.id} endpoints too close")
+                }
+                for ((endLabel, p) in listOf("a" to portal.a, "b" to portal.b)) {
+                    if (room.spawn.distanceTo(p) < PhysicsConstants.PUCK_RADIUS + PhysicsConstants.PORTAL_RADIUS + 4f) {
+                        failures.add("$tag spawn overlaps portal ${portal.id}.$endLabel")
+                    }
+                    checkCircleClearOfObstacles(
+                        center = p,
+                        radius = PhysicsConstants.PORTAL_RADIUS,
+                        pad = 2f,
+                        label = "$tag portal ${portal.id}.$endLabel",
+                        room = room,
+                        failures = failures,
+                    )
+                }
             }
+
+            val portalEndpoints = room.portals.flatMap { listOf("${it.id}.a" to it.a, "${it.id}.b" to it.b) }
+            checkPairwiseMinDistance(
+                items = portalEndpoints,
+                minDist = PhysicsConstants.PORTAL_RADIUS * 2f,
+                kindLabel = "$tag portal",
+                failures = failures,
+            )
         }
+
+        assertTrue("Geometry validation failures:\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 
     @Test
@@ -225,6 +265,7 @@ class RoomVerificationTest {
             val winning = BooleanArray(steps)
             var zeroBounceWinCount = 0
             var sawStone = false
+            var maxStoneBounces = 0
             var sawGateOrSwitch = false
             var sawPortal = false
 
@@ -236,7 +277,9 @@ class RoomVerificationTest {
                     if (res.bounces == 0) {
                         zeroBounceWinCount++
                     }
-                    if (res.events.any { it is PhysicsEvent.StoneBounce }) sawStone = true
+                    val stoneBounces = res.events.count { it is PhysicsEvent.StoneBounce }
+                    if (stoneBounces > 0) sawStone = true
+                    if (stoneBounces > maxStoneBounces) maxStoneBounces = stoneBounces
                     if (res.events.any { it is PhysicsEvent.GatePass || it is PhysicsEvent.GateBounce || it is PhysicsEvent.SwitchTriggered }) {
                         sawGateOrSwitch = true
                     }
@@ -249,7 +292,12 @@ class RoomVerificationTest {
             }
 
             when (room.chapterIndex) {
-                1 -> if (!sawStone) failures.add("$tag winning shots never bounce off a stone")
+                1 -> {
+                    if (!sawStone) failures.add("$tag winning shots never bounce off a stone")
+                    if (room.stones.size >= 2 && maxStoneBounces < 2) {
+                        failures.add("$tag has ${room.stones.size} stones but winning shots only hit $maxStoneBounces")
+                    }
+                }
                 2 -> if (!sawGateOrSwitch) failures.add("$tag winning shots never use a gate or switch")
                 3 -> if (!sawPortal) failures.add("$tag winning shots never warp through a portal")
                 4 -> {
@@ -270,9 +318,59 @@ class RoomVerificationTest {
         assertTrue("Room verification failures:\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 
-    private fun assertInBounds(p: Vec2, pad: Float, label: String) {
-        assertTrue("$label x=${p.x} out of bounds [$pad..${PhysicsConstants.WORLD_WIDTH - pad}]", p.x in pad..(PhysicsConstants.WORLD_WIDTH - pad))
-        assertTrue("$label y=${p.y} out of bounds [$pad..${PhysicsConstants.WORLD_HEIGHT - pad}]", p.y in pad..(PhysicsConstants.WORLD_HEIGHT - pad))
+    private fun checkCircleClearOfObstacles(
+        center: Vec2,
+        radius: Float,
+        pad: Float,
+        label: String,
+        room: Room,
+        failures: MutableList<String>,
+    ) {
+        val segMinDist = radius + pad
+        for ((wIdx, wall) in room.walls.withIndex()) {
+            if (pointToSegmentDistance(center, wall.a, wall.b) < segMinDist) {
+                failures.add("$label overlaps wall $wIdx")
+            }
+        }
+        for ((gIdx, gate) in room.gates.withIndex()) {
+            if (pointToSegmentDistance(center, gate.a, gate.b) < segMinDist) {
+                failures.add("$label overlaps gate $gIdx")
+            }
+        }
+        for (tw in room.toggleWalls) {
+            if (pointToSegmentDistance(center, tw.a, tw.b) < segMinDist) {
+                failures.add("$label overlaps toggleWall ${tw.id}")
+            }
+        }
+        for ((sIdx, stone) in room.stones.withIndex()) {
+            if (center.distanceTo(stone.center) < radius + stone.radius + pad) {
+                failures.add("$label overlaps stone $sIdx")
+            }
+        }
+    }
+
+    private fun checkPairwiseMinDistance(
+        items: List<Pair<String, Vec2>>,
+        minDist: Float,
+        kindLabel: String,
+        failures: MutableList<String>,
+    ) {
+        for (i in items.indices) {
+            for (j in i + 1 until items.size) {
+                if (items[i].second.distanceTo(items[j].second) < minDist) {
+                    failures.add("$kindLabel ${items[i].first} overlaps ${items[j].first}")
+                }
+            }
+        }
+    }
+
+    private fun checkInBounds(p: Vec2, pad: Float, label: String, failures: MutableList<String>) {
+        if (p.x !in pad..(PhysicsConstants.WORLD_WIDTH - pad)) {
+            failures.add("$label x=${p.x} out of bounds [$pad..${PhysicsConstants.WORLD_WIDTH - pad}]")
+        }
+        if (p.y !in pad..(PhysicsConstants.WORLD_HEIGHT - pad)) {
+            failures.add("$label y=${p.y} out of bounds [$pad..${PhysicsConstants.WORLD_HEIGHT - pad}]")
+        }
     }
 
     private fun pointToSegmentDistance(p: Vec2, a: Vec2, b: Vec2): Float {

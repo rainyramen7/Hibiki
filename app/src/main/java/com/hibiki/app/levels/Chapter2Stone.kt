@@ -26,7 +26,7 @@ object Chapter2Stone {
                 StoneBumper(Vec2(572f, 820f), radius = 84f),
             ),
         ),
-        // II · 02 — Twin Pebbles: deflect off lower-right stone through sheltered chimes
+        // II · 02 — Grazing Curve: oblique stone glance across sheltered chimes
         Room(
             id = 12,
             chapterIndex = 1,
@@ -42,7 +42,6 @@ object Chapter2Stone {
             ),
             stones = listOf(
                 StoneBumper(Vec2(582f, 810f), radius = 86f),
-                StoneBumper(Vec2(240f, 640f), radius = 72f),
             ),
         ),
         // II · 03 — Cushion & Stone: shallow stone bounce onto 45° mirror up through close chimes
@@ -80,7 +79,6 @@ object Chapter2Stone {
             ),
             stones = listOf(
                 StoneBumper(Vec2(740f, 500f), radius = 86f),
-                StoneBumper(Vec2(220f, 880f), radius = 64f),
             ),
         ),
         // II · 05 — Stone Gatehouse: deflect off stone flank through twin-wall gatehouse
@@ -88,20 +86,19 @@ object Chapter2Stone {
             id = 15,
             chapterIndex = 1,
             numberInChapter = 5,
-            spawn = Vec2(440f, 1060f),
+            spawn = Vec2(440f, 1040f),
             chimes = listOf(
-                ChimeTarget("c1", Vec2(475f, 955f)),
-                ChimeTarget("c2", Vec2(350f, 750f)),
-                ChimeTarget("c3", Vec2(250f, 675f)),
+                ChimeTarget("c1", Vec2(475f, 950f)),
+                ChimeTarget("c2", Vec2(355f, 750f)),
+                ChimeTarget("c3", Vec2(265f, 685f)),
             ),
             walls = listOf(
                 WallSegment(Vec2(200f, 950f), Vec2(410f, 950f)),
-                WallSegment(Vec2(0f, 740f), Vec2(210f, 740f)),
-                WallSegment(Vec2(430f, 740f), Vec2(1000f, 740f)),
+                WallSegment(Vec2(0f, 740f), Vec2(190f, 740f)),
+                WallSegment(Vec2(450f, 740f), Vec2(1000f, 740f)),
             ),
             stones = listOf(
                 StoneBumper(Vec2(618f, 840f), radius = 88f),
-                StoneBumper(Vec2(220f, 520f), radius = 70f),
             ),
         ),
         // II · 06 — Corner Boulder: upper stone reflects across high horizontal corridor
@@ -122,46 +119,45 @@ object Chapter2Stone {
                 StoneBumper(Vec2(845f, 470f), radius = 88f),
             ),
         ),
-        // II · 07 — Cushion Echo: stone deflects right into 45° corner wall, rising through chimes
+        // II · 07 — Wall Rebound Pebble: stone deflects into vertical east wall and back across chimes
         Room(
             id = 17,
             chapterIndex = 1,
             numberInChapter = 7,
             spawn = Vec2(500f, 1040f),
             chimes = listOf(
-                ChimeTarget("c1", Vec2(640f, 932f)),
-                ChimeTarget("c2", Vec2(763f, 790f)),
-                ChimeTarget("c3", Vec2(763f, 700f)),
+                ChimeTarget("c1", Vec2(595f, 885f)),
+                ChimeTarget("c2", Vec2(595f, 795f)),
+                ChimeTarget("c3", Vec2(510f, 745f)),
             ),
             walls = listOf(
-                WallSegment(Vec2(680f, 1040f), Vec2(880f, 840f)),
-                WallSegment(Vec2(560f, 830f), Vec2(710f, 830f)),
+                WallSegment(Vec2(700f, 580f), Vec2(700f, 980f)),
+                WallSegment(Vec2(530f, 975f), Vec2(700f, 975f)),
             ),
             stones = listOf(
-                StoneBumper(Vec2(419f, 852f), radius = 96f),
+                StoneBumper(Vec2(404f, 850f), radius = 96f),
             ),
         ),
-        // II · 08 — Lanterns Behind the Boulder: bounce off boulder shoulder into mirror behind it
+        // II · 08 — Lanterns Behind the Boulder: bank off east wall onto top-back of central boulder
         Room(
             id = 18,
             chapterIndex = 1,
             numberInChapter = 8,
-            spawn = Vec2(430f, 1040f),
+            spawn = Vec2(500f, 1020f),
             chimes = listOf(
-                ChimeTarget("c1", Vec2(350f, 898f)),
-                ChimeTarget("c2", Vec2(303f, 730f)),
-                ChimeTarget("c3", Vec2(303f, 600f)),
+                ChimeTarget("c1", Vec2(630f, 850f)),
+                ChimeTarget("c2", Vec2(540f, 540f)),
+                ChimeTarget("c3", Vec2(520f, 455f)),
             ),
             walls = listOf(
-                WallSegment(Vec2(160f, 780f), Vec2(360f, 980f)),
-                WallSegment(Vec2(180f, 480f), Vec2(640f, 480f)),
-                WallSegment(Vec2(370f, 990f), Vec2(410f, 990f)),
+                WallSegment(Vec2(720f, 420f), Vec2(720f, 940f)),
+                WallSegment(Vec2(280f, 420f), Vec2(280f, 940f)),
             ),
             stones = listOf(
-                StoneBumper(Vec2(510f, 820f), radius = 94f),
+                StoneBumper(Vec2(500f, 740f), radius = 96f),
             ),
         ),
-        // II · 09 — Triad Garden: 3-stone Zen garden with stone-to-chime-to-stone phrase
+        // II · 09 — Stone Bridge: twin-stone relay deflecting horizontally then sharply upward
         Room(
             id = 19,
             chapterIndex = 1,
@@ -178,31 +174,27 @@ object Chapter2Stone {
             stones = listOf(
                 StoneBumper(Vec2(308f, 820f), radius = 84f),
                 StoneBumper(Vec2(760f, 960f), radius = 76f),
-                StoneBumper(Vec2(460f, 520f), radius = 74f),
             ),
         ),
-        // II · 10 — Zen Courtyard: 4-stone courtyard finale with crisp stone-to-mirror sweep
+        // II · 10 — Zen Courtyard: Chapter II Finale chaining two large stones across 4 chimes
         Room(
             id = 20,
             chapterIndex = 1,
             numberInChapter = 10,
-            spawn = Vec2(500f, 1050f),
+            spawn = Vec2(500f, 1120f),
             chimes = listOf(
-                ChimeTarget("c1", Vec2(500f, 960f)),
-                ChimeTarget("c2", Vec2(420f, 852f)),
-                ChimeTarget("c3", Vec2(377f, 720f)),
-                ChimeTarget("c4", Vec2(377f, 600f)),
+                ChimeTarget("c1", Vec2(500f, 1055f)),
+                ChimeTarget("c2", Vec2(465f, 971f)),
+                ChimeTarget("c3", Vec2(380f, 962f)),
+                ChimeTarget("c4", Vec2(348f, 888f)),
             ),
             walls = listOf(
-                WallSegment(Vec2(140f, 940f), Vec2(470f, 940f)),
-                WallSegment(Vec2(240f, 740f), Vec2(420f, 920f)),
-                WallSegment(Vec2(120f, 320f), Vec2(120f, 880f)),
+                WallSegment(Vec2(320f, 1015f), Vec2(455f, 1015f)),
+                WallSegment(Vec2(140f, 760f), Vec2(680f, 760f)),
             ),
             stones = listOf(
-                StoneBumper(Vec2(581f, 771f), radius = 96f),
-                StoneBumper(Vec2(780f, 780f), radius = 74f),
-                StoneBumper(Vec2(560f, 480f), radius = 74f),
-                StoneBumper(Vec2(760f, 420f), radius = 74f),
+                StoneBumper(Vec2(576f, 890f), radius = 96f),
+                StoneBumper(Vec2(205f, 1005f), radius = 96f),
             ),
         ),
     )

@@ -143,29 +143,31 @@ object Chapter5Resonance {
             id = 46,
             chapterIndex = 4,
             numberInChapter = 6,
-            spawn = Vec2(500f, 1200f),
+            spawn = Vec2(500f, 1180f),
             chimes = listOf(
-                ChimeTarget("c1", Vec2(340f, 750f)),
-                ChimeTarget("c2", Vec2(220f, 460f)),
-                ChimeTarget("c3", Vec2(400f, 320f)),
+                ChimeTarget("c1", Vec2(290f, 892f)),
+                ChimeTarget("c2", Vec2(227f, 500f)),
+                ChimeTarget("c3", Vec2(227f, 380f)),
             ),
             walls = listOf(
                 WallSegment(Vec2(0f, 960f), Vec2(240f, 960f)),
                 WallSegment(Vec2(760f, 960f), Vec2(1000f, 960f)),
-                WallSegment(Vec2(0f, 600f), Vec2(160f, 600f)),
-                WallSegment(Vec2(560f, 600f), Vec2(1000f, 600f)),
+                WallSegment(Vec2(270f, 760f), Vec2(470f, 760f)),
+                WallSegment(Vec2(110f, 800f), Vec2(230f, 920f)),
+                WallSegment(Vec2(0f, 640f), Vec2(140f, 640f)),
+                WallSegment(Vec2(360f, 640f), Vec2(1000f, 640f)),
             ),
             stones = listOf(
-                StoneBumper(Vec2(585f, 810f), radius = 84f),
+                StoneBumper(Vec2(572f, 820f), radius = 84f),
             ),
             gates = listOf(
                 OneWayGate(Vec2(240f, 960f), Vec2(760f, 960f), passNormal = Vec2(0f, -1f)),
             ),
             toggleWalls = listOf(
-                ToggleWall("w1", Vec2(160f, 600f), Vec2(560f, 600f), initiallySolid = true),
+                ToggleWall("w1", Vec2(140f, 640f), Vec2(360f, 640f), initiallySolid = true),
             ),
             switches = listOf(
-                SwitchTrigger("sw1", Vec2(340f, 750f), listOf("w1")),
+                SwitchTrigger("sw1", Vec2(380f, 892f), listOf("w1")),
             ),
         ),
         // V · 07 — Dual Resonance: bank off angled wall into portal, deflect off stone across chimes
