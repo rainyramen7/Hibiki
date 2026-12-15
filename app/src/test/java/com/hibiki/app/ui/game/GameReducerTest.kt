@@ -1,0 +1,241 @@
+package com.hibiki.app.ui.game
+
+import com.hibiki.app.levels.RoomCatalog
+import com.hibiki.app.physics.AimPreview
+import com.hibiki.app.physics.PhysicsEngine
+import com.hibiki.app.physics.Vec2
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
+
+class GameReducerTest {
+
+    private val room1 = RoomCatalog.roomById(1)
+
+    @Test
+    fun dragSmallerThanDeadZoneCancelsCleanlyWithoutFiringOrLosingGhost() {
+        val existingGhost = AimPreview(
+            launchStart = room1.spawn,
+            firstImpact = Vec2(500f, 100f),
+            postBounceEnd = Vec2(500f, 380f),
+        )
+        val initial = GameReducer.loadRoom(room1).copy(ghostPreview = existingGhost)
+
+        val started = GameReducer.onDragStart(initial, Vec2(500f, 900f))
+        assertTrue(started.state.phase is PlayPhase.Aiming)
+
+        // 10px drag (< 18px cancelRadiusPx)
+        val moved = GameReducer.onDragMove(started.state, Vec2(506f, 908f), cancelRadiusPx = 18f)
+        val aiming = moved.state.phase as PlayPhase.Aiming
+        assertNull(aiming.angleRad)
+        assertNull(aiming.preview)
+        assertFalse(moved.aimTick)
+
+        val ended = GameReducer.onDragEnd(moved.state)
+        assertEquals(PlayPhase.Idle, ended.state.phase)
+        assertEquals(existingGhost, ended.state.ghostPreview)
+        assertTrue(ended.events.isEmpty())
+    }
+
+    @Test
+    fun validPullBackAimsOppositeToDragAndEmitsThreeDegreeAimTicks() {
+        val initial = GameReducer.loadRoom(room1)
+        val anchor = Vec2(500f, 800f)
+        val started = GameReducer.onDragStart(initial, anchor)
+
+        // Pull down-right (+100, +100) -> launch direction is up-left (-100, -100)
+        val firstPull = GameReducer.onDragMove(started.state, anchor + Vec2(100f, 100f), cancelRadiusPx = 18f)
+        val firstAiming = firstPull.state.phase as PlayPhase.Aiming
+        val firstAngle = firstAiming.angleRad
+        assertNotNull(firstAngle)
+        assertNotNull(firstAiming.preview)
+        assertTrue(firstAiming.preview!!.firstImpact.x < room1.spawn.x)
+        assertTrue(firstAiming.preview!!.firstImpact.y < room1.spawn.y)
+
+        // Settle at a clean bucket center (-133.5 deg, midpoint of [-135, -132))
+        val radius = 150f
+        fun dragPointForLaunchDeg(launchDeg: Double): Vec2 {
+            val rad = Math.toRadians(launchDeg)
+            val dir = Vec2(cos(rad).toFloat(), sin(rad).toFloat())
+            return anchor - dir * radius
+        }
+
+        val settled = GameReducer.onDragMove(
+            firstPull.state,
+            dragPointForLaunchDeg(-133.5),
+            cancelRadiusPx = 18f,
+        )
+
+        // Tiny 0.5 deg jitter inside the same 3 deg bucket must NOT re-trigger aimTick
+        val jitter = GameReducer.onDragMove(
+            settled.state,
+            dragPointForLaunchDeg(-133.0),
+            cancelRadiusPx = 18f,
+        )
+        assertFalse(jitter.aimTick)
+
+        // Rotating by >= 3 deg into the next bucket MUST emit aimTick == true
+        val rotated = GameReducer.onDragMove(
+            jitter.state,
+            dragPointForLaunchDeg(-129.5),
+            cancelRadiusPx = 18f,
+        )
+        assertTrue(rotated.aimTick)
+    }
+
+    @Test
+    fun tapMidFlightAbortsImmediatelyIntoSmoothReset() {
+        val initial = GameReducer.loadRoom(room1)
+        val anchor = Vec2(500f, 800f)
+        val started = GameReducer.onDragStart(initial, anchor)
+        // Pull down-right to shoot diagonally so it stays in flight
+        val aimed = GameReducer.onDragMove(started.state, anchor + Vec2(80f, 140f), cancelRadiusPx = 18f)
+        val launched = GameReducer.onDragEnd(aimed.state)
+        assertTrue(launched.state.phase is PlayPhase.InFlight)
+        assertNotNull(launched.state.ghostPreview)
+
+        // Advance slightly into flight
+        val flying = GameReducer.onFrame(launched.state, 0.04f)
+        assertTrue(flying.state.phase is PlayPhase.InFlight)
+
+        // Tap mid-flight -> aborts immediately into Resetting
+        val aborted = GameReducer.onDragStart(flying.state, Vec2(300f, 700f))
+        assertTrue(aborted.state.phase is PlayPhase.Resetting)
+
+        // Advance 0.22f sec (in <= 0.05f steps) -> returns to Idle
+        var current = aborted.state
+        repeat(5) {
+            current = GameReducer.onFrame(current, 0.044f).state
+        }
+        assertEquals(PlayPhase.Idle, current.phase)
+    }
+
+    @Test
+    fun clearingRoomEmitsRoomClearedIdAndAutoAdvancesAfter950msOrImmediateTap() {
+        val initial = GameReducer.loadRoom(room1)
+        val anchor = Vec2(500f, 800f)
+        val started = GameReducer.onDragStart(initial, anchor)
+        // Pull straight down -> launches straight up (-PI/2) through all 3 chimes in Room 1
+        val aimed = GameReducer.onDragMove(started.state, anchor + Vec2(0f, 150f), cancelRadiusPx = 18f)
+        val launched = GameReducer.onDragEnd(aimed.state)
+
+        var state = launched.state
+        var clearedEventRoomId: Int? = null
+        var steps = 0
+        while (state.phase !is PlayPhase.Cleared && steps < 300) {
+            val res = GameReducer.onFrame(state, 0.02f)
+            if (res.roomClearedId != null) {
+                clearedEventRoomId = res.roomClearedId
+            }
+            state = res.state
+            steps++
+        }
+
+        assertTrue("Room 1 should clear on vertical shot", state.phase is PlayPhase.Cleared)
+        assertEquals(1, clearedEventRoomId)
+
+        // Tapping during Cleared immediately triggers advanceToNextRoom
+        val tapped = GameReducer.onDragStart(state, Vec2(400f, 600f))
+        assertTrue(tapped.advanceToNextRoom)
+
+        // Auto-advances after 0.95f sec
+        var autoState = state
+        var autoAdvanced = false
+        repeat(20) {
+            val res = GameReducer.onFrame(autoState, 0.05f)
+            autoState = res.state
+            if (res.advanceToNextRoom) {
+                autoAdvanced = true
+            }
+        }
+        assertTrue(autoAdvanced)
+    }
+
+    @Test
+    fun animationActiveFlagIsFalseWhenIdleAndRipplesFinished() {
+        val idle = GameReducer.loadRoom(room1)
+        assertFalse(idle.isAnimationActive)
+
+        val anchor = Vec2(500f, 800f)
+        val aiming = GameReducer.onDragStart(idle, anchor)
+        assertTrue(aiming.state.isAnimationActive)
+
+        // Cancel back to Idle without ripples -> animation inactive
+        val cancelled = GameReducer.onDragEnd(aiming.state)
+        assertEquals(PlayPhase.Idle, cancelled.state.phase)
+        assertFalse(cancelled.state.isAnimationActive)
+
+        // Launch into wall in Room 2 to generate ripples, then return to Idle with active ripple
+        val withRipple = GameReducer.loadRoom(room1).copy(
+            ripples = listOf(
+                Ripple(pos = Vec2(260f, 500f), ageSec = 0f, maxAgeSec = 0.25f, kind = RippleKind.WALL),
+            ),
+        )
+        assertTrue(withRipple.isAnimationActive)
+
+        // Advance past ripple maxAgeSec
+        var afterRipples = withRipple
+        repeat(6) {
+            afterRipples = GameReducer.onFrame(afterRipples, 0.05f).state
+        }
+        assertTrue(afterRipples.ripples.isEmpty())
+        assertFalse(afterRipples.isAnimationActive)
+    }
+
+    @Test
+    fun rippleBufferCapsAtEightConcurrentRipples() {
+        // Seed 7 long-lived ripples, then fire into the Room 1 corridor walls so multiple bounces occur
+        val seededRipples = (1..7).map { i ->
+            Ripple(
+                pos = Vec2(100f * i, 200f),
+                ageSec = 0.01f * i,
+                maxAgeSec = 5.0f,
+                kind = RippleKind.WALL,
+            )
+        }
+        val oldestSeeded = seededRipples.first()
+        val startPuck = PhysicsEngine.initialState(room1, -0.95f)
+        var state = GameReducer.loadRoom(room1).copy(
+            phase = PlayPhase.InFlight(puck = startPuck, trail = listOf(room1.spawn)),
+            ripples = seededRipples,
+        )
+
+        var maxObserved = state.ripples.size
+        var totalEvents = 0
+        repeat(60) {
+            val res = GameReducer.onFrame(state, 0.04f)
+            state = res.state
+            totalEvents += res.events.count { it !is com.hibiki.app.physics.PhysicsEvent.GatePass }
+            assertTrue("Ripple count ${state.ripples.size} exceeded cap of 8", state.ripples.size <= 8)
+            if (state.ripples.size > maxObserved) {
+                maxObserved = state.ripples.size
+            }
+        }
+        assertTrue("Expected multiple bounce/chime events, got $totalEvents", totalEvents >= 3)
+        assertEquals(8, maxObserved)
+        assertFalse(
+            "Oldest seeded ripple should be evicted when buffer exceeds 8",
+            state.ripples.any { it.pos == oldestSeeded.pos },
+        )
+    }
+
+    @Test
+    fun frameStepClampsLargeDtAndIgnoresInvalidDt() {
+        val cleared = GameReducer.loadRoom(room1).copy(phase = PlayPhase.Cleared(elapsedSec = 0f))
+
+        val nanResult = GameReducer.onFrame(cleared, Float.NaN)
+        assertEquals(0f, (nanResult.state.phase as PlayPhase.Cleared).elapsedSec)
+
+        val zeroResult = GameReducer.onFrame(cleared, 0f)
+        assertEquals(0f, (zeroResult.state.phase as PlayPhase.Cleared).elapsedSec)
+
+        val spiked = GameReducer.onFrame(cleared, 2.0f)
+        assertEquals(0.05f, (spiked.state.phase as PlayPhase.Cleared).elapsedSec, 1e-6f)
+        assertFalse(spiked.advanceToNextRoom)
+    }
+}
