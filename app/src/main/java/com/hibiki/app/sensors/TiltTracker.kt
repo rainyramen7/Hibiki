@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import com.hibiki.app.physics.Vec2
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +19,11 @@ import kotlin.math.sin
  */
 class TiltTracker(context: Context) {
 
-    private val appContext = context.applicationContext
+    private val appContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        context.applicationContext.createAttributionContext("hibiki_gameplay")
+    } else {
+        context.applicationContext
+    }
     private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val gravitySensor: Sensor? = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
 

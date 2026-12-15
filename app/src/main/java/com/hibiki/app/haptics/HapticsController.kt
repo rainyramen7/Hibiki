@@ -2,6 +2,7 @@ package com.hibiki.app.haptics
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -53,6 +54,8 @@ class AndroidHapticsController(context: Context) : HapticsController {
     @Volatile
     override var enabled: Boolean = true
 
+    private var lastAimTickElapsedMs: Long = 0L
+
     init {
         val vib = vibrator
         if (!hasVibrator || vib == null) {
@@ -80,6 +83,9 @@ class AndroidHapticsController(context: Context) : HapticsController {
 
     override fun onAimTick() {
         if (!enabled || !hasVibrator) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastAimTickElapsedMs < AIM_TICK_COOLDOWN_MS) return
+        lastAimTickElapsedMs = nowMs
         val vib = vibrator ?: return
         val effect = aimTickEffect ?: return
         dispatch(vib, effect)
@@ -331,12 +337,17 @@ class AndroidHapticsController(context: Context) : HapticsController {
     }
 
     private fun resolveVibrator(context: Context): Vibrator? {
+        val attributed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.createAttributionContext(ATTRIBUTION_TAG)
+        } else {
+            context
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            val manager = attributed.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
             manager?.defaultVibrator
         } else {
             @Suppress("DEPRECATION")
-            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            attributed.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
     }
 
@@ -348,5 +359,10 @@ class AndroidHapticsController(context: Context) : HapticsController {
         fun vibrate(vib: Vibrator, effect: VibrationEffect, attrs: Any) {
             vib.vibrate(effect, attrs as VibrationAttributes)
         }
+    }
+
+    companion object {
+        private const val AIM_TICK_COOLDOWN_MS = 28L
+        private const val ATTRIBUTION_TAG = "hibiki_gameplay"
     }
 }

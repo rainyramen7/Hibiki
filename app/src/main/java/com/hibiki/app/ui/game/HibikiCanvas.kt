@@ -20,14 +20,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -55,6 +54,7 @@ import com.hibiki.app.ui.theme.LocalHibikiPalette
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -99,18 +99,12 @@ private class StoneBrushEntry(
 
 private class CanvasDrawCache {
     val viewport = PlayfieldViewport()
-    val scratchPath = Path()
 
     var lastScale: Float = -1f
-    var ghostDash: PathEffect? = null
-    var aimDash: PathEffect? = null
-    var stubDash: PathEffect? = null
-    var openToggleDash: PathEffect? = null
 
     var ghostImpactStroke: Stroke = Stroke(width = 1.6f)
     var aimImpactStroke: Stroke = Stroke(width = 2.5f)
     var openToggleCapStroke: Stroke = Stroke(width = 2.0f)
-    var gateChevronStroke: Stroke = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     var switchTriggeredStroke: Stroke = Stroke(width = 3.8f)
     var switchUntriggeredStroke: Stroke = Stroke(width = 3.0f)
     var switchDiamondStroke: Stroke = Stroke(width = 2.2f, join = StrokeJoin.Round)
@@ -156,15 +150,10 @@ private class CanvasDrawCache {
     fun ensureScale(scale: Float) {
         if (lastScale > 0f && abs(scale - lastScale) < 1e-4f) return
         lastScale = scale
-        ghostDash = PathEffect.dashPathEffect(floatArrayOf(10f * scale, 10f * scale), 0f)
-        aimDash = PathEffect.dashPathEffect(floatArrayOf(14f * scale, 10f * scale), 0f)
-        stubDash = PathEffect.dashPathEffect(floatArrayOf(9f * scale, 9f * scale), 0f)
-        openToggleDash = PathEffect.dashPathEffect(floatArrayOf(12f * scale, 12f * scale), 0f)
 
         ghostImpactStroke = Stroke(width = 1.6f * scale)
         aimImpactStroke = Stroke(width = 2.5f * scale)
         openToggleCapStroke = Stroke(width = 2f * scale)
-        gateChevronStroke = Stroke(width = 2.6f * scale, cap = StrokeCap.Round, join = StrokeJoin.Round)
         switchTriggeredStroke = Stroke(width = 3.8f * scale)
         switchUntriggeredStroke = Stroke(width = 3.0f * scale)
         switchDiamondStroke = Stroke(width = 2.2f * scale, join = StrokeJoin.Round)
@@ -756,6 +745,39 @@ private fun DrawScope.drawRipplesFallback(
     }
 }
 
+/**
+ * Draws a dashed segment using GPU-batched solid round-cap `drawLine` calls instead of
+ * `PathEffect.dashPathEffect`, avoiding Skia CPU `SW Path Mask` texture allocations on dynamic geometry.
+ */
+private fun DrawScope.drawDashedLine(
+    color: Color,
+    start: Offset,
+    end: Offset,
+    strokeWidth: Float,
+    dashLengthPx: Float,
+    gapLengthPx: Float,
+) {
+    val dx = end.x - start.x
+    val dy = end.y - start.y
+    val totalLen = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    if (totalLen < 1e-3f) return
+    val step = (dashLengthPx + gapLengthPx).coerceAtLeast(2f)
+    val ux = dx / totalLen
+    val uy = dy / totalLen
+    var dist = 0f
+    while (dist < totalLen) {
+        val segEnd = min(dist + dashLengthPx, totalLen)
+        drawLine(
+            color = color,
+            start = Offset(start.x + ux * dist, start.y + uy * dist),
+            end = Offset(start.x + ux * segEnd, start.y + uy * segEnd),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        dist += step
+    }
+}
+
 private fun DrawScope.drawGhostPreview(
     preview: AimPreview,
     viewport: PlayfieldViewport,
@@ -766,13 +788,13 @@ private fun DrawScope.drawGhostPreview(
     val impact = viewport.toScreen(preview.firstImpact)
     val scale = viewport.scale
 
-    drawLine(
+    drawDashedLine(
         color = palette.ghost.copy(alpha = 0.50f),
         start = start,
         end = impact,
         strokeWidth = 2.4f * scale,
-        cap = StrokeCap.Round,
-        pathEffect = cache.ghostDash,
+        dashLengthPx = 10f * scale,
+        gapLengthPx = 10f * scale,
     )
     drawCircle(
         color = palette.ghost.copy(alpha = 0.45f),
@@ -781,13 +803,13 @@ private fun DrawScope.drawGhostPreview(
         style = cache.ghostImpactStroke,
     )
     preview.postBounceEnd?.let { stubEnd ->
-        drawLine(
+        drawDashedLine(
             color = palette.ghost.copy(alpha = 0.32f),
             start = impact,
             end = viewport.toScreen(stubEnd),
             strokeWidth = 2.0f * scale,
-            cap = StrokeCap.Round,
-            pathEffect = cache.stubDash,
+            dashLengthPx = 9f * scale,
+            gapLengthPx = 9f * scale,
         )
     }
 }
@@ -841,13 +863,13 @@ private fun DrawScope.drawActiveAimPreview(
     val impact = viewport.toScreen(preview.firstImpact)
     val scale = viewport.scale
 
-    drawLine(
+    drawDashedLine(
         color = palette.vermilion.copy(alpha = 0.88f),
         start = start,
         end = impact,
         strokeWidth = 3.2f * scale,
-        cap = StrokeCap.Round,
-        pathEffect = cache.aimDash,
+        dashLengthPx = 14f * scale,
+        gapLengthPx = 10f * scale,
     )
     drawCircle(
         color = palette.vermilion.copy(alpha = 0.82f),
@@ -861,13 +883,13 @@ private fun DrawScope.drawActiveAimPreview(
         center = impact,
     )
     preview.postBounceEnd?.let { stubEnd ->
-        drawLine(
+        drawDashedLine(
             color = palette.vermilion.copy(alpha = 0.56f),
             start = impact,
             end = viewport.toScreen(stubEnd),
             strokeWidth = 2.6f * scale,
-            cap = StrokeCap.Round,
-            pathEffect = cache.stubDash,
+            dashLengthPx = 9f * scale,
+            gapLengthPx = 9f * scale,
         )
     }
 }
@@ -901,13 +923,13 @@ private fun DrawScope.drawToggleWall(
         drawCircle(color = palette.switchAccent, radius = 5f * scale, center = a)
         drawCircle(color = palette.switchAccent, radius = 5f * scale, center = b)
     } else {
-        drawLine(
+        drawDashedLine(
             color = palette.switchAccent.copy(alpha = 0.62f),
             start = a,
             end = b,
             strokeWidth = 3.2f * scale,
-            cap = StrokeCap.Round,
-            pathEffect = cache.openToggleDash,
+            dashLengthPx = 12f * scale,
+            gapLengthPx = 12f * scale,
         )
         drawCircle(
             color = palette.switchAccent.copy(alpha = 0.68f),
@@ -959,13 +981,12 @@ private fun DrawScope.drawBambooGate(
         cap = StrokeCap.Round,
     )
 
-    // Directional chevrons showing allowed passNormal direction
+    // Directional chevrons drawn as GPU-batched round-cap line pairs (no Skia SW Path Mask)
     val chevronCount = if (segLen >= 340f) 3 else 2
     val wing = 11f * scale
     val tipAdvance = 12f * scale
     val baseRetreat = -3f * scale
-    val stroke = cache.gateChevronStroke
-    val scratchPath = cache.scratchPath
+    val chevronWidth = 2.6f * scale
     val segX = gate.b.x - gate.a.x
     val segY = gate.b.y - gate.a.y
 
@@ -973,21 +994,29 @@ private fun DrawScope.drawBambooGate(
         val frac = i.toFloat() / (chevronCount + 1).toFloat()
         val cx = viewport.offsetX + (gate.a.x + segX * frac) * scale
         val cy = viewport.offsetY + (gate.a.y + segY * frac) * scale
-        val tipX = cx + passDir.x * tipAdvance
-        val tipY = cy + passDir.y * tipAdvance
-        val leftX = cx + passDir.x * baseRetreat - tangent.x * wing
-        val leftY = cy + passDir.y * baseRetreat - tangent.y * wing
-        val rightX = cx + passDir.x * baseRetreat + tangent.x * wing
-        val rightY = cy + passDir.y * baseRetreat + tangent.y * wing
+        val tip = Offset(cx + passDir.x * tipAdvance, cy + passDir.y * tipAdvance)
+        val left = Offset(
+            cx + passDir.x * baseRetreat - tangent.x * wing,
+            cy + passDir.y * baseRetreat - tangent.y * wing,
+        )
+        val right = Offset(
+            cx + passDir.x * baseRetreat + tangent.x * wing,
+            cy + passDir.y * baseRetreat + tangent.y * wing,
+        )
 
-        scratchPath.reset()
-        scratchPath.moveTo(leftX, leftY)
-        scratchPath.lineTo(tipX, tipY)
-        scratchPath.lineTo(rightX, rightY)
-        drawPath(
-            path = scratchPath,
+        drawLine(
             color = palette.bambooGate,
-            style = stroke,
+            start = left,
+            end = tip,
+            strokeWidth = chevronWidth,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = palette.bambooGate,
+            start = tip,
+            end = right,
+            strokeWidth = chevronWidth,
+            cap = StrokeCap.Round,
         )
     }
 }
@@ -1020,27 +1049,26 @@ private fun DrawScope.drawSwitchTrigger(
         style = if (isTriggered) cache.switchTriggeredStroke else cache.switchUntriggeredStroke,
     )
 
-    // Inner rotated seal diamond
-    val d = r * 0.44f
-    val scratchPath = cache.scratchPath
-    scratchPath.reset()
-    scratchPath.moveTo(center.x, center.y - d)
-    scratchPath.lineTo(center.x + d, center.y)
-    scratchPath.lineTo(center.x, center.y + d)
-    scratchPath.lineTo(center.x - d, center.y)
-    scratchPath.close()
-
-    if (isTriggered) {
-        drawPath(
-            path = scratchPath,
-            color = palette.switchAccent.copy(alpha = 0.42f),
+    // Inner rotated seal diamond drawn as analytic rotated rect (zero Skia SW Path Mask)
+    val side = r * 0.622f // sqrt(2) * 0.44f matches prior vertex radius r * 0.44f
+    val halfSide = side * 0.5f
+    val rectTopLeft = Offset(center.x - halfSide, center.y - halfSide)
+    val rectSize = Size(side, side)
+    rotate(degrees = 45f, pivot = center) {
+        if (isTriggered) {
+            drawRect(
+                color = palette.switchAccent.copy(alpha = 0.42f),
+                topLeft = rectTopLeft,
+                size = rectSize,
+            )
+        }
+        drawRect(
+            color = palette.switchAccent,
+            topLeft = rectTopLeft,
+            size = rectSize,
+            style = cache.switchDiamondStroke,
         )
     }
-    drawPath(
-        path = scratchPath,
-        color = palette.switchAccent,
-        style = cache.switchDiamondStroke,
-    )
 }
 
 private fun DrawScope.drawPortalPair(
