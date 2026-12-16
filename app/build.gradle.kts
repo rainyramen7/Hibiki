@@ -18,7 +18,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.rainyramen.hibiki"
+        applicationId = "com.hibiki.app"
         minSdk = 26
         targetSdk = 36
         versionCode = 6

@@ -1,7 +1,7 @@
 # Privacy Policy — Hibiki
 
 **Developer:** Rainy Ramen  
-**Application:** Hibiki (`com.rainyramen.hibiki`)  
+**Application:** Hibiki (`com.hibiki.app`)  
 **Effective Date:** December 16, 2026  
 
 ## Summary
