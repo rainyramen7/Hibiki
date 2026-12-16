@@ -105,11 +105,14 @@ fun HibikiApp() {
     }
     val tiltProvider = remember(tiltState) { { tiltState.value } }
 
-    DisposableEffect(lifecycleOwner, tiltTracker, showChapterSheet) {
+    DisposableEffect(lifecycleOwner, tiltTracker, soundEngine, showChapterSheet) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> if (!showChapterSheet) tiltTracker.start()
-                Lifecycle.Event.ON_PAUSE -> tiltTracker.stop()
+                Lifecycle.Event.ON_PAUSE -> {
+                    tiltTracker.stop()
+                    soundEngine.onPause()
+                }
                 else -> Unit
             }
         }

@@ -212,10 +212,17 @@ class ChimeSynthAndAudioTest {
         assertTrue("Cancelled fade must not adjust volume of any stream", volumeCalls.isEmpty())
         assertTrue("Cancelled fade must not stop new shot stream 202", stoppedStreams.isEmpty())
 
-        // 2. Muting immediately stops ringing chimes and clear chords
+        // 2. Manual room switch mid-flight stops active chimes without cutting off a resolving chord
         controller.trackClearChordStream(streamId = 303)
+        controller.onRoomChanged()
+        assertTrue("Active chime 202 must stop on manual room switch", 202 in stoppedStreams)
+        assertFalse("Clear chord 303 should bloom across room transition", 303 in stoppedStreams)
+
+        // 3. Muting/pausing immediately stops ringing chimes and clear chords
+        stoppedStreams.clear()
+        controller.trackChimeStream(streamId = 205, leftVol = 0.9f, rightVol = 0.9f)
         controller.stopAllForMute()
-        assertTrue("Active chime 202 must stop on mute", 202 in stoppedStreams)
+        assertTrue("Active chime 205 must stop on mute", 205 in stoppedStreams)
         assertTrue("Ringing clear chord 303 must stop on mute", 303 in stoppedStreams)
 
         // 3. Releasing mid-fade prevents any post-release SoundPool callbacks
@@ -309,6 +316,8 @@ class ChimeSynthAndAudioTest {
             if (!enabled || !hadChimeHits) return
             palmMuteCount++
         }
+
+        override fun onPause() = Unit
 
         override fun playEvent(event: PhysicsEvent) {
             if (!enabled) return

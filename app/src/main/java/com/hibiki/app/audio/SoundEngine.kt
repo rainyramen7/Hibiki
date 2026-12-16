@@ -26,6 +26,7 @@ interface SoundPlayer {
     fun setRoom(room: Room)
     fun onShotStarted()
     fun onShotReset(hadChimeHits: Boolean)
+    fun onPause()
     fun playEvent(event: PhysicsEvent)
     fun release()
 }
@@ -44,15 +45,19 @@ class SoundEngine(context: Context) : SoundPlayer {
         const val MAX_STREAMS = 12
         const val PALM_MUTE_FADE_STEPS = 6
         const val PALM_MUTE_STEP_MS = 26L
+        const val PRIORITY_PERCUSSION = 1
+        const val PRIORITY_ACCENT = 2
+        const val PRIORITY_CHIME = 3
+        const val PRIORITY_CLEAR_CHORD = 4
     }
 
-    private enum class EffectKey {
-        WOOD_TAP,
-        STONE_TOCK,
-        BAMBOO_BREATH,
-        BAMBOO_CLACK,
-        PORTAL_SHIMMER,
-        PALM_MUTE,
+    private enum class EffectKey(val priority: Int) {
+        WOOD_TAP(PRIORITY_PERCUSSION),
+        STONE_TOCK(PRIORITY_PERCUSSION),
+        BAMBOO_BREATH(PRIORITY_ACCENT),
+        BAMBOO_CLACK(PRIORITY_PERCUSSION),
+        PORTAL_SHIMMER(PRIORITY_ACCENT),
+        PALM_MUTE(PRIORITY_PERCUSSION),
     }
 
     private val appContext: Context = context.applicationContext
@@ -123,7 +128,7 @@ class SoundEngine(context: Context) : SoundPlayer {
         synchronized(poolLock) {
             wallBounceCount = 0
             stoneBounceCount = 0
-            palmMute.onShotStarted()
+            palmMute.onRoomChanged()
         }
     }
 
@@ -143,6 +148,10 @@ class SoundEngine(context: Context) : SoundPlayer {
         if (hadChimeHits) {
             triggerPalmMuteIfNeeded(forcePlayThump = true)
         }
+    }
+
+    override fun onPause() {
+        palmMute.stopAllForMute()
     }
 
     override fun playEvent(event: PhysicsEvent) {
@@ -210,7 +219,13 @@ class SoundEngine(context: Context) : SoundPlayer {
                 if (event.cleared) {
                     palmMute.onRoomCleared()
                     val chordId = chapterChordIds.get(voice.chapterIndex)
-                    val chordStreamId = playLoaded(chordId, xNorm = 0.5f, gain = 0.80f, rate = 1.0f)
+                    val chordStreamId = playLoaded(
+                        soundId = chordId,
+                        xNorm = 0.5f,
+                        gain = 0.80f,
+                        rate = 1.0f,
+                        priority = PRIORITY_CLEAR_CHORD,
+                    )
                     if (chordStreamId != 0) {
                         palmMute.trackClearChordStream(chordStreamId)
                     }
@@ -255,45 +270,20 @@ class SoundEngine(context: Context) : SoundPlayer {
         val cacheDir = File(appContext.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
         cleanupStaleCacheFiles(cacheDir)
 
-        for (voice in ChapterVoice.entries) {
-            if (released.get()) return
-            val chimeBytes = ChimeSynth.expectedWavByteCount(ChimeSynth.chimeDurationFor(voice))
-            val chimeFile = ensureWavFile(
-                dir = cacheDir,
-                fileName = "${SYNTH_VERSION}_chime_${voice.id}.wav",
-                expectedBytes = chimeBytes,
-            ) {
-                ChimeSynth.encodeWav(ChimeSynth.synthesizeChapterChimePcm(voice))
-            }
-            synchronized(poolLock) {
-                if (released.get()) return
-                chapterChimeIds.set(voice.chapterIndex, soundPool.load(chimeFile.absolutePath, 1))
-            }
+        // 1. Prioritize active room's chapter chime so the very first shot plays immediately.
+        val priorityVoice = activeProfile.voice
+        loadChapterChime(cacheDir, priorityVoice)
 
-            if (released.get()) return
-            val chordBytes = ChimeSynth.expectedWavByteCount(ChimeSynth.CLEAR_CHORD_DURATION_SEC)
-            val chordFile = ensureWavFile(
-                dir = cacheDir,
-                fileName = "${SYNTH_VERSION}_chord_${voice.id}.wav",
-                expectedBytes = chordBytes,
-            ) {
-                ChimeSynth.encodeWav(ChimeSynth.synthesizeChapterClearChordPcm(voice))
-            }
-            synchronized(poolLock) {
-                if (released.get()) return
-                chapterChordIds.set(voice.chapterIndex, soundPool.load(chordFile.absolutePath, 1))
-            }
-        }
-
+        // 2. Load all 6 compact percussion/accent WAVs (~53k samples total) before other chapters.
         val effects = listOf(
             Triple(EffectKey.WOOD_TAP, "${SYNTH_VERSION}_wood_tap.wav", ChimeSynth.WOOD_TAP_DURATION_SEC) to
                 { ChimeSynth.synthesizeWoodTapPcm() },
             Triple(EffectKey.STONE_TOCK, "${SYNTH_VERSION}_stone_tock.wav", ChimeSynth.STONE_TOCK_DURATION_SEC) to
                 { ChimeSynth.synthesizeStoneTockPcm() },
-            Triple(EffectKey.BAMBOO_BREATH, "${SYNTH_VERSION}_bamboo_breath.wav", ChimeSynth.BAMBOO_BREATH_DURATION_SEC) to
-                { ChimeSynth.synthesizeBambooBreathPcm() },
             Triple(EffectKey.BAMBOO_CLACK, "${SYNTH_VERSION}_bamboo_clack.wav", ChimeSynth.BAMBOO_CLACK_DURATION_SEC) to
                 { ChimeSynth.synthesizeBambooClackPcm() },
+            Triple(EffectKey.BAMBOO_BREATH, "${SYNTH_VERSION}_bamboo_breath.wav", ChimeSynth.BAMBOO_BREATH_DURATION_SEC) to
+                { ChimeSynth.synthesizeBambooBreathPcm() },
             Triple(EffectKey.PORTAL_SHIMMER, "${SYNTH_VERSION}_portal_shimmer.wav", ChimeSynth.PORTAL_SHIMMER_DURATION_SEC) to
                 { ChimeSynth.synthesizePortalShimmerPcm() },
             Triple(EffectKey.PALM_MUTE, "${SYNTH_VERSION}_palm_mute.wav", ChimeSynth.PALM_MUTE_DURATION_SEC) to
@@ -314,6 +304,48 @@ class SoundEngine(context: Context) : SoundPlayer {
                 if (released.get()) return
                 effectSoundIds[key] = soundPool.load(wavFile.absolutePath, 1)
             }
+        }
+
+        // 3. Load active chapter's resolving cadence chord.
+        loadChapterChord(cacheDir, priorityVoice)
+
+        // 4. Load remaining 4 chapters in background order.
+        for (voice in ChapterVoice.entries) {
+            if (voice == priorityVoice) continue
+            loadChapterChime(cacheDir, voice)
+            loadChapterChord(cacheDir, voice)
+        }
+    }
+
+    private fun loadChapterChime(cacheDir: File, voice: ChapterVoice) {
+        if (released.get()) return
+        val chimeBytes = ChimeSynth.expectedWavByteCount(ChimeSynth.chimeDurationFor(voice))
+        val chimeFile = ensureWavFile(
+            dir = cacheDir,
+            fileName = "${SYNTH_VERSION}_chime_${voice.id}.wav",
+            expectedBytes = chimeBytes,
+        ) {
+            ChimeSynth.encodeWav(ChimeSynth.synthesizeChapterChimePcm(voice))
+        }
+        synchronized(poolLock) {
+            if (released.get()) return
+            chapterChimeIds.set(voice.chapterIndex, soundPool.load(chimeFile.absolutePath, 1))
+        }
+    }
+
+    private fun loadChapterChord(cacheDir: File, voice: ChapterVoice) {
+        if (released.get()) return
+        val chordBytes = ChimeSynth.expectedWavByteCount(ChimeSynth.CLEAR_CHORD_DURATION_SEC)
+        val chordFile = ensureWavFile(
+            dir = cacheDir,
+            fileName = "${SYNTH_VERSION}_chord_${voice.id}.wav",
+            expectedBytes = chordBytes,
+        ) {
+            ChimeSynth.encodeWav(ChimeSynth.synthesizeChapterClearChordPcm(voice))
+        }
+        synchronized(poolLock) {
+            if (released.get()) return
+            chapterChordIds.set(voice.chapterIndex, soundPool.load(chordFile.absolutePath, 1))
         }
     }
 
@@ -351,18 +383,19 @@ class SoundEngine(context: Context) : SoundPlayer {
     }
 
     private fun isValidCachedWav(file: File, expectedBytes: Long): Boolean {
-        if (!file.exists() || file.length() != expectedBytes || expectedBytes < 44L) {
+        if (!file.isFile || file.length() != expectedBytes || expectedBytes < 44L) {
             return false
         }
         return runCatching {
             val header = ByteArray(44)
             RandomAccessFile(file, "r").use { raf ->
-                if (raf.read(header) != 44) return false
+                raf.readFully(header)
             }
             val riff = header[0] == 'R'.code.toByte() &&
                 header[1] == 'I'.code.toByte() &&
                 header[2] == 'F'.code.toByte() &&
                 header[3] == 'F'.code.toByte()
+            val riffChunkSize = readUnsignedIntLE(header, 4)
             val wave = header[8] == 'W'.code.toByte() &&
                 header[9] == 'A'.code.toByte() &&
                 header[10] == 'V'.code.toByte() &&
@@ -371,17 +404,24 @@ class SoundEngine(context: Context) : SoundPlayer {
                 header[37] == 'a'.code.toByte() &&
                 header[38] == 't'.code.toByte() &&
                 header[39] == 'a'.code.toByte()
-            val dataSize = ((header[40].toInt() and 0xFF) or
-                ((header[41].toInt() and 0xFF) shl 8) or
-                ((header[42].toInt() and 0xFF) shl 16) or
-                ((header[43].toInt() and 0xFF) shl 24)).toLong()
-            riff && wave && data && (44L + dataSize == expectedBytes)
+            val dataSize = readUnsignedIntLE(header, 40)
+            riff &&
+                wave &&
+                data &&
+                (riffChunkSize == expectedBytes - 8L) &&
+                (44L + dataSize == expectedBytes)
         }.getOrDefault(false)
     }
 
+    private fun readUnsignedIntLE(bytes: ByteArray, offset: Int): Long =
+        ((bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)).toLong() and 0xFFFFFFFFL
+
     private fun playEffect(key: EffectKey, xNorm: Float, gain: Float, rate: Float = 1.0f) {
         val soundId = effectSoundIds[key] ?: return
-        playLoaded(soundId, xNorm, gain, rate)
+        playLoaded(soundId, xNorm, gain, rate, priority = key.priority)
     }
 
     private fun playChimeAndTrack(soundId: Int, xNorm: Float, gain: Float, rate: Float) {
@@ -392,19 +432,25 @@ class SoundEngine(context: Context) : SoundPlayer {
         val clampedRate = rate.coerceIn(0.5f, 2.0f)
         synchronized(poolLock) {
             if (released.get()) return
-            val streamId = soundPool.play(soundId, left, right, 1, 0, clampedRate)
+            val streamId = soundPool.play(soundId, left, right, PRIORITY_CHIME, 0, clampedRate)
             palmMute.trackChimeStream(streamId, left, right)
         }
     }
 
-    private fun playLoaded(soundId: Int, xNorm: Float, gain: Float, rate: Float = 1.0f): Int {
+    private fun playLoaded(
+        soundId: Int,
+        xNorm: Float,
+        gain: Float,
+        rate: Float = 1.0f,
+        priority: Int = PRIORITY_PERCUSSION,
+    ): Int {
         if (soundId <= 0 || loadedIds[soundId] != true) return 0
         val (leftBase, rightBase) = ChimeSynth.stereoPanVolumes(xNorm)
         val left = (leftBase * gain).coerceIn(0f, 1f)
         val right = (rightBase * gain).coerceIn(0f, 1f)
         val clampedRate = rate.coerceIn(0.5f, 2.0f)
         return synchronized(poolLock) {
-            if (released.get()) 0 else soundPool.play(soundId, left, right, 1, 0, clampedRate)
+            if (released.get()) 0 else soundPool.play(soundId, left, right, priority, 0, clampedRate)
         }
     }
 }
@@ -459,6 +505,23 @@ internal class PalmMuteController(
     fun onShotStarted() {
         synchronized(lock) {
             cancelAndStopFadingLocked()
+            activeShotStreams.clear()
+            chimeHitsThisShot = 0
+        }
+    }
+
+    /**
+     * Called on room change: stops any active mid-flight chimes and fading streams to prevent
+     * cross-chapter clashes while leaving a freshly triggered clear chord tail intact.
+     */
+    fun onRoomChanged() {
+        synchronized(lock) {
+            cancelAndStopFadingLocked()
+            if (!released) {
+                for (stream in activeShotStreams) {
+                    onStop(stream.streamId)
+                }
+            }
             activeShotStreams.clear()
             chimeHitsThisShot = 0
         }
