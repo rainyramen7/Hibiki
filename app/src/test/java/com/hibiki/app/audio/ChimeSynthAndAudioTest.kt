@@ -5,7 +5,15 @@ import com.hibiki.app.levels.RoomCatalog
 import com.hibiki.app.physics.PhysicsEvent
 import com.hibiki.app.physics.Room
 import com.hibiki.app.physics.Vec2
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -151,6 +159,110 @@ class ChimeSynthAndAudioTest {
         assertEquals(1, sound.palmMuteCount)
         assertEquals(1, haptics.aimTickCount)
         assertEquals(1, haptics.handledEvents.size)
+    }
+
+    @Test
+    fun karplusStrongVoicesStayInTuneWithReferenceFrequency() {
+        val sampleRate = ChimeSynth.DEFAULT_SAMPLE_RATE
+        for (voice in listOf(ChapterVoice.ANGLE, ChapterVoice.RESONANCE)) {
+            val pcm = ChimeSynth.synthesizeChapterChimePcm(voice, sampleRate = sampleRate)
+            val measuredHz = estimatePeakFrequencyHz(
+                pcm = pcm,
+                sampleRate = sampleRate,
+                expectedHz = voice.refFreqHz.toDouble(),
+            )
+            val errorHz = abs(measuredHz - voice.refFreqHz.toDouble())
+            assertTrue(
+                "${voice.id} chime detuned: expected ${voice.refFreqHz} Hz, measured $measuredHz Hz (error=$errorHz Hz)",
+                errorHz <= 1.2,
+            )
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun palmMuteControllerCancelsCleanlyOnRapidRetryMuteAndRelease() = runTest {
+        val volumeCalls = mutableListOf<Triple<Int, Float, Float>>()
+        val stoppedStreams = mutableListOf<Int>()
+        val controller = PalmMuteController(
+            scope = this,
+            lock = Any(),
+            maxStreams = 12,
+            fadeSteps = 6,
+            stepDelayMs = 26L,
+            onSetVolume = { id, l, r -> volumeCalls.add(Triple(id, l, r)) },
+            onStop = { id -> stoppedStreams.add(id) },
+        )
+
+        // 1. Rapid retry mid-fade stops prior fading streams and never touches new shot's streams
+        controller.trackChimeStream(streamId = 101, leftVol = 0.8f, rightVol = 0.8f)
+        assertTrue(controller.startPalmMute(forcePlayThump = false))
+        advanceTimeBy(55L) // 2 fade steps into stream 101
+        runCurrent()
+        assertTrue("Expected intermediate fade volume steps", volumeCalls.any { it.first == 101 })
+
+        controller.onShotStarted() // Rapid retry mid-fade!
+        assertTrue("Orphaned fading stream 101 must be stopped on rapid retry", 101 in stoppedStreams)
+
+        volumeCalls.clear()
+        stoppedStreams.clear()
+        controller.trackChimeStream(streamId = 202, leftVol = 0.9f, rightVol = 0.9f)
+        advanceTimeBy(300L) // Old fade would have kept running if not cancelled
+        runCurrent()
+        assertTrue("Cancelled fade must not adjust volume of any stream", volumeCalls.isEmpty())
+        assertTrue("Cancelled fade must not stop new shot stream 202", stoppedStreams.isEmpty())
+
+        // 2. Muting immediately stops ringing chimes and clear chords
+        controller.trackClearChordStream(streamId = 303)
+        controller.stopAllForMute()
+        assertTrue("Active chime 202 must stop on mute", 202 in stoppedStreams)
+        assertTrue("Ringing clear chord 303 must stop on mute", 303 in stoppedStreams)
+
+        // 3. Releasing mid-fade prevents any post-release SoundPool callbacks
+        volumeCalls.clear()
+        stoppedStreams.clear()
+        controller.trackChimeStream(streamId = 404, leftVol = 0.8f, rightVol = 0.8f)
+        assertTrue(controller.startPalmMute(forcePlayThump = false))
+        advanceTimeBy(30L)
+        runCurrent()
+        controller.release()
+        volumeCalls.clear()
+        stoppedStreams.clear()
+        advanceTimeBy(500L)
+        runCurrent()
+        assertTrue("Released controller must not invoke setVolume", volumeCalls.isEmpty())
+        assertTrue("Released controller must not invoke stop", stoppedStreams.isEmpty())
+    }
+
+    private fun estimatePeakFrequencyHz(
+        pcm: ShortArray,
+        sampleRate: Int,
+        expectedHz: Double,
+    ): Double {
+        val startIdx = (sampleRate * 0.05).toInt().coerceAtLeast(0)
+        val endIdx = (sampleRate * 0.45).toInt().coerceAtMost(pcm.size)
+        val twoPiOverSr = 2.0 * PI / sampleRate
+        var bestFreq = expectedHz
+        var bestMag = -1.0
+        var f = expectedHz - 20.0
+        while (f <= expectedHz + 20.0) {
+            var re = 0.0
+            var im = 0.0
+            val w = twoPiOverSr * f
+            for (i in startIdx until endIdx) {
+                val sample = pcm[i].toDouble()
+                val angle = w * (i - startIdx)
+                re += sample * cos(angle)
+                im -= sample * sin(angle)
+            }
+            val mag = hypot(re, im)
+            if (mag > bestMag) {
+                bestMag = mag
+                bestFreq = f
+            }
+            f += 0.25
+        }
+        return bestFreq
     }
 
     private fun assertCleanPcmAndWav(

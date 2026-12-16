@@ -411,7 +411,9 @@ object ChimeSynth {
         damping: Double,
         brightness: Double,
     ): DoubleArray {
-        val period = (sampleRate.toDouble() / freqHz.coerceAtLeast(55f)).coerceAtLeast(2.0)
+        val exactPeriod = (sampleRate.toDouble() / freqHz.coerceAtLeast(55f)).coerceAtLeast(2.5)
+        // Compensate for the +0.5-sample group/phase delay of the 0.5*(delayed + prevSample) averaging filter.
+        val period = (exactPeriod - 0.5).coerceAtLeast(2.0)
         val delayInt = floor(period).toInt().coerceAtLeast(2)
         val frac = period - delayInt
         val ring = DoubleArray(delayInt + 1)
@@ -424,7 +426,7 @@ object ChimeSynth {
             rng = rng * 6364136223846793005L + 1442695040888963407L
             val white = (((rng ushr 33).toInt() and 0x7FFFFFFF) / 1073741824.0) - 1.0
             lp = lp * (1.0 - brightness) + white * brightness
-            val seedSine = 0.45 * sin(twoPi * i.toDouble() / period)
+            val seedSine = 0.45 * sin(twoPi * i.toDouble() / exactPeriod)
             ring[i] = lp * 0.65 + seedSine
         }
         // Remove DC offset from initial buffer

@@ -55,12 +55,6 @@ class SoundEngine(context: Context) : SoundPlayer {
         PALM_MUTE,
     }
 
-    private data class TrackedStream(
-        val streamId: Int,
-        val leftVol: Float,
-        val rightVol: Float,
-    )
-
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val poolLock = Any()
@@ -88,14 +82,30 @@ class SoundEngine(context: Context) : SoundPlayer {
     )
 
     // Guarded by poolLock
-    private val activeShotStreams = ArrayList<TrackedStream>(MAX_STREAMS)
-    private var fadeJob: Job? = null
     private var wallBounceCount = 0
     private var stoneBounceCount = 0
-    private var chimeHitsThisShot = 0
+
+    private val palmMute = PalmMuteController(
+        scope = scope,
+        lock = poolLock,
+        maxStreams = MAX_STREAMS,
+        fadeSteps = PALM_MUTE_FADE_STEPS,
+        stepDelayMs = PALM_MUTE_STEP_MS,
+        onSetVolume = { streamId, left, right -> soundPool.setVolume(streamId, left, right) },
+        onStop = { streamId -> soundPool.stop(streamId) },
+    )
 
     @Volatile
-    override var enabled: Boolean = true
+    private var _enabled: Boolean = true
+
+    override var enabled: Boolean
+        get() = _enabled
+        set(value) {
+            _enabled = value
+            if (!value) {
+                palmMute.stopAllForMute()
+            }
+        }
 
     init {
         soundPool.setOnLoadCompleteListener { _, sampleId, status ->
@@ -104,41 +114,30 @@ class SoundEngine(context: Context) : SoundPlayer {
             }
         }
         scope.launch {
-            prepareAndLoadSounds()
+            runCatching { prepareAndLoadSounds() }
         }
     }
 
     override fun setRoom(room: Room) {
         activeProfile = RoomHarmony.resolve(room)
         synchronized(poolLock) {
-            fadeJob?.cancel()
-            fadeJob = null
-            activeShotStreams.clear()
             wallBounceCount = 0
             stoneBounceCount = 0
-            chimeHitsThisShot = 0
+            palmMute.onShotStarted()
         }
     }
 
     override fun onShotStarted() {
         synchronized(poolLock) {
-            fadeJob?.cancel()
-            fadeJob = null
-            activeShotStreams.clear()
             wallBounceCount = 0
             stoneBounceCount = 0
-            chimeHitsThisShot = 0
+            palmMute.onShotStarted()
         }
     }
 
     override fun onShotReset(hadChimeHits: Boolean) {
         if (!enabled || released.get()) {
-            synchronized(poolLock) {
-                fadeJob?.cancel()
-                fadeJob = null
-                activeShotStreams.clear()
-                chimeHitsThisShot = 0
-            }
+            palmMute.stopAllForMute()
             return
         }
         if (hadChimeHits) {
@@ -209,14 +208,12 @@ class SoundEngine(context: Context) : SoundPlayer {
 
             is PhysicsEvent.ShotEnded -> {
                 if (event.cleared) {
-                    synchronized(poolLock) {
-                        fadeJob?.cancel()
-                        fadeJob = null
-                        activeShotStreams.clear()
-                        chimeHitsThisShot = 0
-                    }
+                    palmMute.onRoomCleared()
                     val chordId = chapterChordIds.get(voice.chapterIndex)
-                    playLoaded(chordId, xNorm = 0.5f, gain = 0.80f, rate = 1.0f)
+                    val chordStreamId = playLoaded(chordId, xNorm = 0.5f, gain = 0.80f, rate = 1.0f)
+                    if (chordStreamId != 0) {
+                        palmMute.trackClearChordStream(chordStreamId)
+                    }
                 } else {
                     triggerPalmMuteIfNeeded(forcePlayThump = false)
                 }
@@ -227,9 +224,7 @@ class SoundEngine(context: Context) : SoundPlayer {
     override fun release() {
         synchronized(poolLock) {
             if (released.compareAndSet(false, true)) {
-                fadeJob?.cancel()
-                fadeJob = null
-                activeShotStreams.clear()
+                palmMute.release()
                 scope.cancel()
                 loadedIds.clear()
                 effectSoundIds.clear()
@@ -239,24 +234,7 @@ class SoundEngine(context: Context) : SoundPlayer {
     }
 
     private fun triggerPalmMuteIfNeeded(forcePlayThump: Boolean) {
-        val streamsToFade: List<TrackedStream>
-        val shouldThump: Boolean
-        synchronized(poolLock) {
-            if (released.get()) return
-            shouldThump = forcePlayThump || chimeHitsThisShot > 0
-            streamsToFade = if (activeShotStreams.isNotEmpty()) {
-                ArrayList(activeShotStreams)
-            } else {
-                emptyList()
-            }
-            activeShotStreams.clear()
-            chimeHitsThisShot = 0
-            fadeJob?.cancel()
-            fadeJob = null
-        }
-
-        if (!shouldThump && streamsToFade.isEmpty()) return
-
+        val shouldThump = palmMute.startPalmMute(forcePlayThump = forcePlayThump)
         if (shouldThump) {
             playEffect(
                 EffectKey.PALM_MUTE,
@@ -264,36 +242,6 @@ class SoundEngine(context: Context) : SoundPlayer {
                 gain = 0.28f,
                 rate = activeProfile.voice.percussionRootRate,
             )
-        }
-
-        if (streamsToFade.isEmpty()) return
-
-        val job = scope.launch {
-            for (step in 1..PALM_MUTE_FADE_STEPS) {
-                delay(PALM_MUTE_STEP_MS)
-                val factor = (PALM_MUTE_FADE_STEPS - step).toFloat() / PALM_MUTE_FADE_STEPS.toFloat()
-                synchronized(poolLock) {
-                    if (released.get()) return@launch
-                    for (stream in streamsToFade) {
-                        if (step < PALM_MUTE_FADE_STEPS) {
-                            soundPool.setVolume(
-                                stream.streamId,
-                                stream.leftVol * factor,
-                                stream.rightVol * factor,
-                            )
-                        } else {
-                            soundPool.stop(stream.streamId)
-                        }
-                    }
-                }
-            }
-        }
-        synchronized(poolLock) {
-            if (released.get()) {
-                job.cancel()
-            } else {
-                fadeJob = job
-            }
         }
     }
 
@@ -371,7 +319,7 @@ class SoundEngine(context: Context) : SoundPlayer {
 
     private fun cleanupStaleCacheFiles(cacheDir: File) {
         cacheDir.listFiles()?.forEach { file ->
-            if (file.isFile && !file.name.startsWith("${SYNTH_VERSION}_")) {
+            if (file.isFile && (!file.name.startsWith("${SYNTH_VERSION}_") || file.name.endsWith(".tmp"))) {
                 file.delete()
             }
         }
@@ -445,25 +393,173 @@ class SoundEngine(context: Context) : SoundPlayer {
         synchronized(poolLock) {
             if (released.get()) return
             val streamId = soundPool.play(soundId, left, right, 1, 0, clampedRate)
-            chimeHitsThisShot++
-            if (streamId != 0) {
-                if (activeShotStreams.size >= MAX_STREAMS) {
-                    activeShotStreams.removeAt(0)
-                }
-                activeShotStreams.add(TrackedStream(streamId, left, right))
-            }
+            palmMute.trackChimeStream(streamId, left, right)
         }
     }
 
-    private fun playLoaded(soundId: Int, xNorm: Float, gain: Float, rate: Float = 1.0f) {
-        if (soundId <= 0 || loadedIds[soundId] != true) return
+    private fun playLoaded(soundId: Int, xNorm: Float, gain: Float, rate: Float = 1.0f): Int {
+        if (soundId <= 0 || loadedIds[soundId] != true) return 0
         val (leftBase, rightBase) = ChimeSynth.stereoPanVolumes(xNorm)
         val left = (leftBase * gain).coerceIn(0f, 1f)
         val right = (rightBase * gain).coerceIn(0f, 1f)
         val clampedRate = rate.coerceIn(0.5f, 2.0f)
-        synchronized(poolLock) {
-            if (released.get()) return
-            soundPool.play(soundId, left, right, 1, 0, clampedRate)
+        return synchronized(poolLock) {
+            if (released.get()) 0 else soundPool.play(soundId, left, right, 1, 0, clampedRate)
         }
+    }
+}
+
+/**
+ * Coordinates active chime streams, smooth palm-mute fade-outs, and immediate mute/retry
+ * cancellation under a single lock with monotonic generation tokens to prevent fade races.
+ */
+internal class PalmMuteController(
+    private val scope: CoroutineScope,
+    private val lock: Any,
+    private val maxStreams: Int,
+    private val fadeSteps: Int,
+    private val stepDelayMs: Long,
+    private val onSetVolume: (streamId: Int, left: Float, right: Float) -> Unit,
+    private val onStop: (streamId: Int) -> Unit,
+) {
+    private data class TrackedStream(
+        val streamId: Int,
+        val leftVol: Float,
+        val rightVol: Float,
+    )
+
+    private val activeShotStreams = ArrayList<TrackedStream>(maxStreams)
+    private val fadingStreams = ArrayList<TrackedStream>(maxStreams)
+    private var lastChordStreamId: Int = 0
+    private var chimeHitsThisShot: Int = 0
+    private var fadeJob: Job? = null
+    private var fadeGeneration: Long = 0L
+    private var released: Boolean = false
+
+    fun trackChimeStream(streamId: Int, leftVol: Float, rightVol: Float) {
+        synchronized(lock) {
+            if (released) return
+            chimeHitsThisShot++
+            if (streamId != 0) {
+                if (activeShotStreams.size >= maxStreams) {
+                    activeShotStreams.removeAt(0)
+                }
+                activeShotStreams.add(TrackedStream(streamId, leftVol, rightVol))
+            }
+        }
+    }
+
+    fun trackClearChordStream(streamId: Int) {
+        synchronized(lock) {
+            if (released) return
+            lastChordStreamId = streamId
+        }
+    }
+
+    fun onShotStarted() {
+        synchronized(lock) {
+            cancelAndStopFadingLocked()
+            activeShotStreams.clear()
+            chimeHitsThisShot = 0
+        }
+    }
+
+    fun onRoomCleared() {
+        synchronized(lock) {
+            cancelAndStopFadingLocked()
+            activeShotStreams.clear()
+            chimeHitsThisShot = 0
+        }
+    }
+
+    fun stopAllForMute() {
+        synchronized(lock) {
+            cancelAndStopFadingLocked()
+            if (!released) {
+                for (stream in activeShotStreams) {
+                    onStop(stream.streamId)
+                }
+                if (lastChordStreamId != 0) {
+                    onStop(lastChordStreamId)
+                }
+            }
+            activeShotStreams.clear()
+            lastChordStreamId = 0
+            chimeHitsThisShot = 0
+        }
+    }
+
+    fun startPalmMute(forcePlayThump: Boolean): Boolean {
+        synchronized(lock) {
+            if (released) return false
+            val shouldThump = forcePlayThump || chimeHitsThisShot > 0
+            val toFade = ArrayList<TrackedStream>(activeShotStreams.size + fadingStreams.size)
+            toFade.addAll(fadingStreams)
+            toFade.addAll(activeShotStreams)
+            activeShotStreams.clear()
+            chimeHitsThisShot = 0
+
+            fadeGeneration++
+            fadeJob?.cancel()
+            fadeJob = null
+            fadingStreams.clear()
+
+            if (toFade.isEmpty()) {
+                return shouldThump
+            }
+
+            fadingStreams.addAll(toFade)
+            val myGen = fadeGeneration
+            fadeJob = scope.launch {
+                for (step in 1..fadeSteps) {
+                    delay(stepDelayMs)
+                    val factor = (fadeSteps - step).toFloat() / fadeSteps.toFloat()
+                    synchronized(lock) {
+                        if (released || fadeGeneration != myGen) return@launch
+                        for (stream in fadingStreams) {
+                            if (step < fadeSteps) {
+                                onSetVolume(
+                                    stream.streamId,
+                                    stream.leftVol * factor,
+                                    stream.rightVol * factor,
+                                )
+                            } else {
+                                onStop(stream.streamId)
+                            }
+                        }
+                        if (step >= fadeSteps) {
+                            fadingStreams.clear()
+                            fadeJob = null
+                        }
+                    }
+                }
+            }
+            return shouldThump
+        }
+    }
+
+    fun release() {
+        synchronized(lock) {
+            released = true
+            fadeGeneration++
+            fadeJob?.cancel()
+            fadeJob = null
+            fadingStreams.clear()
+            activeShotStreams.clear()
+            lastChordStreamId = 0
+            chimeHitsThisShot = 0
+        }
+    }
+
+    private fun cancelAndStopFadingLocked() {
+        fadeGeneration++
+        fadeJob?.cancel()
+        fadeJob = null
+        if (!released) {
+            for (stream in fadingStreams) {
+                onStop(stream.streamId)
+            }
+        }
+        fadingStreams.clear()
     }
 }

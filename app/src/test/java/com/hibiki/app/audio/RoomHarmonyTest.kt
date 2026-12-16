@@ -142,4 +142,31 @@ class RoomHarmonyTest {
             assertTrue(pitch.playbackRate.isFinite() && pitch.playbackRate in 0.55f..1.95f)
         }
     }
+
+    @Test
+    fun edgeRowSaturationAtTopAndBottomSpreadsWithinScaleBounds() {
+        val topRoom = Room(
+            id = 904,
+            chapterIndex = 2,
+            numberInChapter = 1,
+            spawn = Vec2(500f, 1300f),
+            chimes = (1..5).map { idx -> ChimeTarget("t$idx", Vec2(idx * 150f, 150f)) },
+        )
+        val topProfile = RoomHarmony.resolve(topRoom)
+        val topIndices = topProfile.chimePitches.values.map { it.scaleIndex }
+        assertEquals(5, topIndices.toSet().size)
+        assertTrue(topIndices.all { it in 0..8 })
+
+        val bottomRoom = Room(
+            id = 905,
+            chapterIndex = 0,
+            numberInChapter = 1,
+            spawn = Vec2(500f, 1300f),
+            chimes = (1..5).map { idx -> ChimeTarget("b$idx", Vec2(idx * 150f, 1350f)) },
+        )
+        val bottomProfile = RoomHarmony.resolve(bottomRoom)
+        val bottomIndices = bottomProfile.chimePitches.values.map { it.scaleIndex }
+        assertEquals(5, bottomIndices.toSet().size)
+        assertTrue(bottomIndices.all { it in 0..8 })
+    }
 }
