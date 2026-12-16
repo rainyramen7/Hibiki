@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.hibiki.app.audio.ChapterVoice
 import com.hibiki.app.audio.RegisterTier
 import com.hibiki.app.audio.RoomAcousticProfile
 import com.hibiki.app.audio.RoomHarmony
@@ -68,6 +69,8 @@ private const val PORTAL_TRAIL_BREAK_DIST = 120f
 private const val PORTAL_TRAIL_BREAK_DIST_SQ = PORTAL_TRAIL_BREAK_DIST * PORTAL_TRAIL_BREAK_DIST
 private const val AIM_CANCEL_RADIUS_DP = 18f
 private const val TILT_QUANTIZE_STEPS = 64f
+private val ENSEMBLE_PETAL_COS = floatArrayOf(1f, 0.5f, -0.5f, -1f, -0.5f, 0.5f)
+private val ENSEMBLE_PETAL_SIN = floatArrayOf(0f, 0.8660254f, 0.8660254f, 0f, -0.8660254f, -0.8660254f)
 
 private class PlayfieldViewport {
     var scale: Float = 1f
@@ -117,9 +120,6 @@ private class CanvasDrawCache {
     var stoneOutlineStroke: Stroke = Stroke(width = 4.4f)
     var chimeLitStroke: Stroke = Stroke(width = 5.4f)
     var chimeUnlitStroke: Stroke = Stroke(width = 4.4f)
-    var chimeLowInnerStroke: Stroke = Stroke(width = 2.2f)
-    var chimeMidInnerStroke: Stroke = Stroke(width = 1.5f)
-    var chimeHighInnerStroke: Stroke = Stroke(width = 1.2f)
     var puckRimStroke: Stroke = Stroke(width = 1.4f)
 
     private var lastHarmonyRoomId: Int = -1
@@ -132,10 +132,12 @@ private class CanvasDrawCache {
 
     private var lastGlowScale: Float = -1f
     private var lastGlowPalette: HibikiPalette? = null
+    private var lastGlowVoice: ChapterVoice? = null
     var chimeLitGlowBrush: Brush? = null
 
     private var lastBrushScale: Float = -1f
     private var lastBrushPalette: HibikiPalette? = null
+    private var lastBrushVoice: ChapterVoice? = null
     private var lastBrushQTiltX: Int = Int.MIN_VALUE
     private var lastBrushQTiltY: Int = Int.MIN_VALUE
     private var lastBrushTiltX: Float = 0f
@@ -172,9 +174,6 @@ private class CanvasDrawCache {
         stoneOutlineStroke = Stroke(width = 4.4f * scale)
         chimeLitStroke = Stroke(width = 5.4f * scale)
         chimeUnlitStroke = Stroke(width = 4.4f * scale)
-        chimeLowInnerStroke = Stroke(width = 2.2f * scale)
-        chimeMidInnerStroke = Stroke(width = 1.5f * scale)
-        chimeHighInnerStroke = Stroke(width = 1.2f * scale)
         puckRimStroke = Stroke(width = 1.4f * scale)
     }
 
@@ -200,15 +199,22 @@ private class CanvasDrawCache {
         }
     }
 
-    fun ensureBrushes(scale: Float, palette: HibikiPalette, tilt: Vec2) {
-        if (lastGlowScale <= 0f || abs(scale - lastGlowScale) >= 1e-4f || lastGlowPalette != palette) {
+    fun ensureBrushes(scale: Float, palette: HibikiPalette, voice: ChapterVoice, tilt: Vec2) {
+        val material = palette.chimeMaterialFor(voice)
+        if (
+            lastGlowScale <= 0f ||
+            abs(scale - lastGlowScale) >= 1e-4f ||
+            lastGlowPalette != palette ||
+            lastGlowVoice != voice
+        ) {
             lastGlowScale = scale
             lastGlowPalette = palette
+            lastGlowVoice = voice
             val chimeR = PhysicsConstants.CHIME_RADIUS * scale
             chimeLitGlowBrush = Brush.radialGradient(
                 colors = listOf(
-                    palette.chimeLitGold.copy(alpha = 0.38f),
-                    palette.chimeLitGold.copy(alpha = 0.10f),
+                    material.lit.copy(alpha = 0.40f),
+                    material.lit.copy(alpha = 0.11f),
                     Color.Transparent,
                 ),
                 center = Offset.Zero,
@@ -222,11 +228,13 @@ private class CanvasDrawCache {
             lastBrushScale <= 0f ||
             abs(scale - lastBrushScale) >= 1e-4f ||
             lastBrushPalette != palette ||
+            lastBrushVoice != voice ||
             lastBrushQTiltX != qTiltX ||
             lastBrushQTiltY != qTiltY
         ) {
             lastBrushScale = scale
             lastBrushPalette = palette
+            lastBrushVoice = voice
             lastBrushQTiltX = qTiltX
             lastBrushQTiltY = qTiltY
             val tx = qTiltX / TILT_QUANTIZE_STEPS
@@ -237,19 +245,25 @@ private class CanvasDrawCache {
             val chimeR = PhysicsConstants.CHIME_RADIUS * scale
             val sheenCenter = Offset(tx * chimeR * 0.45f, ty * chimeR * 0.45f)
             val brassRadius = (chimeR * 1.45f).coerceAtLeast(0.5f)
-            val litHighlight = Color(0xFFFFF4D6).copy(alpha = 0.95f)
-            val unlitHighlight = if (palette.isDark) {
+            val litHighlight = if (voice == ChapterVoice.FOLD) {
+                Color(0xFFF2F8FF).copy(alpha = 0.95f)
+            } else {
+                Color(0xFFFFF4D6).copy(alpha = 0.95f)
+            }
+            val unlitHighlight = if (voice == ChapterVoice.FOLD) {
+                Color(0xFFE6F0FA).copy(alpha = if (palette.isDark) 0.85f else 0.78f)
+            } else if (palette.isDark) {
                 Color(0xFFFFEBC2).copy(alpha = 0.85f)
             } else {
                 Color(0xFFFFF1CE).copy(alpha = 0.80f)
             }
             chimeLitBrassBrush = Brush.radialGradient(
-                colors = listOf(litHighlight, palette.chimeLitGold, palette.chimeLitGold.copy(alpha = 0.86f)),
+                colors = listOf(litHighlight, material.lit, material.lit.copy(alpha = 0.88f)),
                 center = sheenCenter,
                 radius = brassRadius,
             )
             chimeUnlitBrassBrush = Brush.radialGradient(
-                colors = listOf(unlitHighlight, palette.chimeBrass, palette.chimeBrass.copy(alpha = 0.86f)),
+                colors = listOf(unlitHighlight, material.base, material.base.copy(alpha = 0.88f)),
                 center = sheenCenter,
                 radius = brassRadius,
             )
@@ -578,7 +592,8 @@ fun HibikiCanvas(
             ?: room.initiallySolidToggleWallIds
         val toggledSwitchIds: Set<String> = activePuck?.toggledSwitchIds ?: emptySet()
 
-        drawCache.ensureBrushes(viewport.scale, palette, tilt)
+        val harmony = drawCache.harmonyFor(room)
+        drawCache.ensureBrushes(viewport.scale, palette, harmony.voice, tilt)
 
         for (toggleWall in room.toggleWalls) {
             drawToggleWall(
@@ -647,12 +662,12 @@ fun HibikiCanvas(
             )
         }
 
-        val harmony = drawCache.harmonyFor(room)
         for (chime in room.chimes) {
             val tier = harmony.chimePitches[chime.id]?.tier ?: RegisterTier.MID
             drawChimeRing(
                 chime = chime,
                 isLit = allChimesLit || chime.id in hitChimeIds,
+                voice = harmony.voice,
                 tier = tier,
                 viewport = viewport,
                 palette = palette,
@@ -1273,6 +1288,7 @@ private fun DrawScope.drawStoneBumper(
 private fun DrawScope.drawChimeRing(
     chime: ChimeTarget,
     isLit: Boolean,
+    voice: ChapterVoice,
     tier: RegisterTier,
     viewport: PlayfieldViewport,
     palette: HibikiPalette,
@@ -1281,7 +1297,8 @@ private fun DrawScope.drawChimeRing(
     val center = viewport.toScreen(chime.center)
     val scale = viewport.scale
     val r = PhysicsConstants.CHIME_RADIUS * scale
-    val baseColor = if (isLit) palette.chimeLitGold else palette.chimeBrass
+    val material = palette.chimeMaterialFor(voice)
+    val activeColor = if (isLit) material.lit else material.base
 
     if (isLit) {
         val glowBrush = cache.chimeLitGlowBrush
@@ -1294,14 +1311,16 @@ private fun DrawScope.drawChimeRing(
                 )
             }
         }
-        drawCircle(
-            color = palette.chimeLitGold.copy(alpha = 0.16f),
-            radius = r,
-            center = center,
-        )
     }
 
-    // Gyroscope-reactive specular brass sheen across the ring (cached brush centered at Origin)
+    // Subtle material-tinted ceramic/metal disc so each chapter's voice reads immediately
+    drawCircle(
+        color = activeColor.copy(alpha = if (isLit) material.fillAlpha + 0.10f else material.fillAlpha),
+        radius = r,
+        center = center,
+    )
+
+    // Gyroscope-reactive specular outer ring (cached brush centered at Origin)
     val brassBrush = if (isLit) cache.chimeLitBrassBrush else cache.chimeUnlitBrassBrush
     val ringStroke = if (isLit) cache.chimeLitStroke else cache.chimeUnlitStroke
     if (brassBrush != null) {
@@ -1315,50 +1334,160 @@ private fun DrawScope.drawChimeRing(
         }
     } else {
         drawCircle(
-            color = baseColor,
+            color = activeColor,
             radius = r,
             center = center,
             style = ringStroke,
         )
     }
-    when (tier) {
-        RegisterTier.LOW -> {
-            drawCircle(
-                color = baseColor.copy(alpha = if (isLit) 0.62f else 0.50f),
-                radius = r * 0.58f,
-                center = center,
-                style = cache.chimeLowInnerStroke,
+
+    // Bold chapter instrument emblem (pure analytic GPU primitives — zero Path / SW Path Mask)
+    when (voice) {
+        ChapterVoice.ANGLE -> {
+            // Chapter I · Koto: 3 bold slanted silk strings over a soundboard base bar
+            val stringStroke = 3.2f * scale
+            val baseY = center.y + r * 0.44f
+            val topY = center.y - r * 0.44f
+            for (idx in -1..1) {
+                val shift = idx * r * 0.27f
+                drawLine(
+                    color = activeColor,
+                    start = Offset(center.x - r * 0.24f + shift, baseY),
+                    end = Offset(center.x + r * 0.16f + shift, topY),
+                    strokeWidth = stringStroke,
+                    cap = StrokeCap.Round,
+                )
+            }
+            drawLine(
+                color = activeColor,
+                start = Offset(center.x - r * 0.56f, baseY),
+                end = Offset(center.x + r * 0.56f, baseY),
+                strokeWidth = 3.4f * scale,
+                cap = StrokeCap.Round,
             )
         }
-        RegisterTier.MID -> {
+
+        ChapterVoice.STONE -> {
+            // Chapter II · Singing Bowl: solid cast-bronze bowl cup + angled wooden mallet
+            val bowlR = r * 0.56f
+            val rimY = center.y - r * 0.04f
+            drawArc(
+                color = activeColor.copy(alpha = 0.92f),
+                startAngle = 0f,
+                sweepAngle = 180f,
+                useCenter = true,
+                topLeft = Offset(center.x - bowlR, rimY - bowlR),
+                size = Size(bowlR * 2f, bowlR * 2f),
+            )
+            val malletEnd = Offset(center.x + r * 0.48f, center.y - r * 0.50f)
+            drawLine(
+                color = activeColor,
+                start = Offset(center.x + r * 0.04f, center.y - r * 0.14f),
+                end = malletEnd,
+                strokeWidth = 3.4f * scale,
+                cap = StrokeCap.Round,
+            )
             drawCircle(
-                color = baseColor.copy(alpha = if (isLit) 0.55f else 0.42f),
-                radius = r * 0.52f,
-                center = center,
-                style = cache.chimeMidInnerStroke,
+                color = activeColor,
+                radius = 2.8f * scale,
+                center = malletEnd,
             )
         }
-        RegisterTier.HIGH -> {
-            val highAlpha = if (isLit) 0.52f else 0.40f
-            drawCircle(
-                color = baseColor.copy(alpha = highAlpha),
-                radius = r * 0.46f,
-                center = center,
-                style = cache.chimeHighInnerStroke,
+
+        ChapterVoice.GATE -> {
+            // Chapter III · Bamboo Marimba: 3 bold rounded vertical bamboo bars
+            val barW = r * 0.24f
+            val corner = CornerRadius(barW * 0.48f)
+            val bottomY = center.y + r * 0.46f
+            val maxH = r * 0.94f
+            val barOffsets = -0.35f
+            val h0 = maxH * 0.72f
+            val h1 = maxH
+            val h2 = maxH * 0.84f
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(center.x + barOffsets * r - barW * 0.5f, bottomY - h0),
+                size = Size(barW, h0),
+                cornerRadius = corner,
             )
-            drawCircle(
-                color = baseColor.copy(alpha = highAlpha),
-                radius = r * 0.64f,
-                center = center,
-                style = cache.chimeHighInnerStroke,
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(center.x - barW * 0.5f, bottomY - h1),
+                size = Size(barW, h1),
+                cornerRadius = corner,
             )
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(center.x - barOffsets * r - barW * 0.5f, bottomY - h2),
+                size = Size(barW, h2),
+                cornerRadius = corner,
+            )
+        }
+
+        ChapterVoice.FOLD -> {
+            // Chapter IV · Crystal Bell: luminous 4-point star emblem (analytic ovals + diamond)
+            val rayLen = r * 1.24f
+            val rayThick = r * 0.30f
+            drawOval(
+                color = activeColor,
+                topLeft = Offset(center.x - rayLen * 0.5f, center.y - rayThick * 0.5f),
+                size = Size(rayLen, rayThick),
+            )
+            drawOval(
+                color = activeColor,
+                topLeft = Offset(center.x - rayThick * 0.5f, center.y - rayLen * 0.5f),
+                size = Size(rayThick, rayLen),
+            )
+            val coreSide = r * 0.44f
+            rotate(degrees = 45f, pivot = center) {
+                drawRect(
+                    color = activeColor,
+                    topLeft = Offset(center.x - coreSide * 0.5f, center.y - coreSide * 0.5f),
+                    size = Size(coreSide, coreSide),
+                )
+            }
+        }
+
+        ChapterVoice.RESONANCE -> {
+            // Chapter V · Ensemble: bold central gong surrounded by 6 ceremonial resonance petals
+            drawCircle(
+                color = activeColor,
+                radius = r * 0.34f,
+                center = center,
+            )
+            val petalOrbit = r * 0.58f
+            val petalR = r * 0.115f
+            for (i in 0 until 6) {
+                drawCircle(
+                    color = activeColor,
+                    radius = petalR,
+                    center = Offset(
+                        x = center.x + ENSEMBLE_PETAL_COS[i] * petalOrbit,
+                        y = center.y + ENSEMBLE_PETAL_SIN[i] * petalOrbit,
+                    ),
+                )
+            }
         }
     }
-    drawCircle(
-        color = baseColor,
-        radius = (if (isLit) 4.8f else 3.4f) * scale,
-        center = center,
-    )
+
+    // Subtle 1–3 pitch register dots underneath each chime (1 = Low, 2 = Mid, 3 = High)
+    val dotCount = when (tier) {
+        RegisterTier.LOW -> 1
+        RegisterTier.MID -> 2
+        RegisterTier.HIGH -> 3
+    }
+    val dotY = center.y + r + 8.5f * scale
+    val dotSpacing = 7.4f * scale
+    val dotR = 2.3f * scale
+    val dotColor = activeColor.copy(alpha = 0.85f)
+    for (d in 0 until dotCount) {
+        val dx = center.x + (d - (dotCount - 1) * 0.5f) * dotSpacing
+        drawCircle(
+            color = dotColor,
+            radius = dotR,
+            center = Offset(dx, dotY),
+        )
+    }
 }
 
 private fun DrawScope.drawInkTrail(

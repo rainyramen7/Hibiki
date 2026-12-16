@@ -169,4 +169,17 @@ class RoomHarmonyTest {
         assertEquals(5, bottomIndices.toSet().size)
         assertTrue(bottomIndices.all { it in 0..8 })
     }
+
+    @Test
+    fun catalogRoomsSpanAllThreeRegisterTiersAndVoicesProvideDisplaySubtitles() {
+        for (voice in ChapterVoice.entries) {
+            assertTrue(voice.instrumentName.isNotBlank())
+            assertTrue(voice.scaleLabel.isNotBlank())
+            assertEquals("${voice.instrumentName} · ${voice.scaleLabel}", voice.displaySubtitle)
+        }
+        val tiers = RoomCatalog.rooms.flatMap { room ->
+            RoomHarmony.resolve(room).chimePitches.values.map { it.tier }
+        }.toSet()
+        assertEquals(RegisterTier.entries.toSet(), tiers)
+    }
 }

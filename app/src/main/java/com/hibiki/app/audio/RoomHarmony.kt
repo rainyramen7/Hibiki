@@ -20,6 +20,8 @@ enum class RegisterTier {
 enum class ChapterVoice(
     val chapterIndex: Int,
     val id: String,
+    val instrumentName: String,
+    val scaleLabel: String,
     val rootHz: Float,
     val scaleHz: FloatArray,
 ) {
@@ -27,6 +29,8 @@ enum class ChapterVoice(
     ANGLE(
         chapterIndex = 0,
         id = "angle",
+        instrumentName = "Koto",
+        scaleLabel = "D Yo",
         rootHz = 293.66f,
         scaleHz = floatArrayOf(
             293.66f, // D4
@@ -45,6 +49,8 @@ enum class ChapterVoice(
     STONE(
         chapterIndex = 1,
         id = "stone",
+        instrumentName = "Singing Bowl",
+        scaleLabel = "C Ritsu",
         rootHz = 261.63f,
         scaleHz = floatArrayOf(
             261.63f, // C4
@@ -63,6 +69,8 @@ enum class ChapterVoice(
     GATE(
         chapterIndex = 2,
         id = "gate",
+        instrumentName = "Bamboo",
+        scaleLabel = "E Insen",
         rootHz = 329.63f,
         scaleHz = floatArrayOf(
             329.63f, // E4
@@ -81,6 +89,8 @@ enum class ChapterVoice(
     FOLD(
         chapterIndex = 3,
         id = "fold",
+        instrumentName = "Bell",
+        scaleLabel = "A Hirajoshi",
         rootHz = 220.00f,
         scaleHz = floatArrayOf(
             220.00f, // A3
@@ -99,6 +109,8 @@ enum class ChapterVoice(
     RESONANCE(
         chapterIndex = 4,
         id = "resonance",
+        instrumentName = "Ensemble",
+        scaleLabel = "D Yo",
         rootHz = 293.66f,
         scaleHz = floatArrayOf(
             293.66f, // D4
@@ -112,6 +124,9 @@ enum class ChapterVoice(
             880.00f, // A5
         ),
     );
+
+    val displaySubtitle: String
+        get() = "$instrumentName · $scaleLabel"
 
     val refFreqHz: Float
         get() = scaleHz[4]
@@ -149,8 +164,10 @@ data class RoomAcousticProfile(
  */
 object RoomHarmony {
 
-    private const val BOARD_LOW_Y = 1350f
-    private const val BOARD_SPAN_Y = 1150f
+    // Calibrated to the 50-room chime vertical band (y in [120, 1090]) so rooms naturally span
+    // Low / Mid / High registers and use each chapter's root note.
+    private const val BOARD_LOW_Y = 1080f
+    private const val BOARD_SPAN_Y = 920f
     private const val FIFTH_RATIO = 1.498f
     private const val LOW_ROOT_RATIO = 0.75f
     private const val MIN_CHIME_RATE = 0.55f

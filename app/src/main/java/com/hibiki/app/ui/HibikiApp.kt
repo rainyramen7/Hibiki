@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -51,6 +52,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.hibiki.app.audio.ChapterVoice
 import com.hibiki.app.audio.SoundEngine
 import com.hibiki.app.data.ProgressStore
 import com.hibiki.app.data.ThemeMode
@@ -288,22 +290,31 @@ fun HibikiApp() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val roomLabel = RoomCatalog.formatRoomLabel(room)
+                val chapterVoice = ChapterVoice.forChapter(room.chapterIndex)
                 TextButton(
                     onClick = { showChapterSheet = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = palette.ink),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     modifier = Modifier.semantics {
-                        contentDescription = "Room $roomLabel, open chapter selection"
+                        contentDescription = "Room $roomLabel, ${chapterVoice.displaySubtitle}, open chapter selection"
                     },
                 ) {
-                    Text(
-                        text = roomLabel,
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.8.sp,
-                        color = palette.ink,
-                    )
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = roomLabel,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.8.sp,
+                            color = palette.ink,
+                        )
+                        Text(
+                            text = chapterVoice.displaySubtitle,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.5.sp,
+                            color = palette.inkMuted,
+                        )
+                    }
                 }
 
                 Row(

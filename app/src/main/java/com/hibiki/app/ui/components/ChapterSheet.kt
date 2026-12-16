@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hibiki.app.audio.ChapterVoice
 import com.hibiki.app.levels.ChapterInfo
 import com.hibiki.app.levels.RoomCatalog
 import com.hibiki.app.ui.theme.LocalHibikiPalette
@@ -231,6 +232,8 @@ private fun ChapterRow(
     onSelectRoom: (Int) -> Unit,
 ) {
     val palette = LocalHibikiPalette.current
+    val chapterVoice = ChapterVoice.forChapter(chapter.index)
+    val chapterMaterial = palette.chimeMaterialFor(chapterVoice)
     val chapterCleared = chapter.roomIds.count { it in clearedRoomIds }
     val chapterTotal = chapter.roomIds.last - chapter.roomIds.first + 1
 
@@ -240,12 +243,28 @@ private fun ChapterRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "${chapter.romanNumeral} · ${chapter.name}",
-                fontFamily = FontFamily.Serif,
-                fontSize = 15.sp,
-                color = palette.ink,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(chapterMaterial.base),
+                )
+                Text(
+                    text = "${chapter.romanNumeral} · ${chapter.name}",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 15.sp,
+                    color = palette.ink,
+                )
+                Text(
+                    text = chapterVoice.displaySubtitle,
+                    fontSize = 11.sp,
+                    color = palette.inkMuted,
+                )
+            }
             Text(
                 text = "$chapterCleared / $chapterTotal",
                 fontSize = 12.sp,

@@ -10,7 +10,19 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import com.hibiki.app.audio.ChapterVoice
 import com.hibiki.app.data.ThemeMode
+
+/**
+ * Per-chapter chime material color tokens (Direction B): distinct tactile material tint per
+ * instrument voice while harmonizing with the Sumi & Washi palette.
+ */
+@Immutable
+data class ChimeMaterial(
+    val base: Color,
+    val lit: Color,
+    val fillAlpha: Float,
+)
 
 /**
  * Sumi & Washi color tokens for Hibiki, mapping key focal accents in Display P3 wide gamut.
@@ -34,7 +46,20 @@ data class HibikiPalette(
     val portalIndigo: Color,
     val portalVermilion: Color,
     val switchAccent: Color,
-)
+    val kotoMaterial: ChimeMaterial,
+    val bowlMaterial: ChimeMaterial,
+    val bambooMaterial: ChimeMaterial,
+    val bellMaterial: ChimeMaterial,
+    val ensembleMaterial: ChimeMaterial,
+) {
+    fun chimeMaterialFor(voice: ChapterVoice): ChimeMaterial = when (voice) {
+        ChapterVoice.ANGLE -> kotoMaterial
+        ChapterVoice.STONE -> bowlMaterial
+        ChapterVoice.GATE -> bambooMaterial
+        ChapterVoice.FOLD -> bellMaterial
+        ChapterVoice.RESONANCE -> ensembleMaterial
+    }
+}
 
 private fun p3Color(rgbHex: Int, alpha: Float = 1f): Color {
     val r = ((rgbHex shr 16) and 0xFF) / 255f
@@ -67,6 +92,31 @@ val WashiPalette = HibikiPalette(
     portalIndigo = Color(0xFF39567A),
     portalVermilion = p3Color(0xB94B39),
     switchAccent = Color(0xFF267A9E),
+    kotoMaterial = ChimeMaterial(
+        base = p3Color(0xBD863B),
+        lit = p3Color(0xE2A93B),
+        fillAlpha = 0.14f,
+    ),
+    bowlMaterial = ChimeMaterial(
+        base = p3Color(0x9A6F46),
+        lit = p3Color(0xD49A4A),
+        fillAlpha = 0.16f,
+    ),
+    bambooMaterial = ChimeMaterial(
+        base = p3Color(0x6E8544),
+        lit = p3Color(0xB3B842),
+        fillAlpha = 0.15f,
+    ),
+    bellMaterial = ChimeMaterial(
+        base = p3Color(0x6D8299),
+        lit = p3Color(0x6BA7D6),
+        fillAlpha = 0.16f,
+    ),
+    ensembleMaterial = ChimeMaterial(
+        base = p3Color(0xC18B34),
+        lit = p3Color(0xE6AE35),
+        fillAlpha = 0.18f,
+    ),
 )
 
 val SumiPalette = HibikiPalette(
@@ -87,6 +137,31 @@ val SumiPalette = HibikiPalette(
     portalIndigo = Color(0xFF6E97C8),
     portalVermilion = p3Color(0xDF6E54),
     switchAccent = Color(0xFF55BBE4),
+    kotoMaterial = ChimeMaterial(
+        base = p3Color(0xD6A456),
+        lit = p3Color(0xF7CE72),
+        fillAlpha = 0.16f,
+    ),
+    bowlMaterial = ChimeMaterial(
+        base = p3Color(0xC08E62),
+        lit = p3Color(0xF0BC7A),
+        fillAlpha = 0.18f,
+    ),
+    bambooMaterial = ChimeMaterial(
+        base = p3Color(0x9DB86B),
+        lit = p3Color(0xD7E67A),
+        fillAlpha = 0.16f,
+    ),
+    bellMaterial = ChimeMaterial(
+        base = p3Color(0x9AB8D4),
+        lit = p3Color(0xCAE4FF),
+        fillAlpha = 0.18f,
+    ),
+    ensembleMaterial = ChimeMaterial(
+        base = p3Color(0xDFB35B),
+        lit = p3Color(0xFFE08A),
+        fillAlpha = 0.20f,
+    ),
 )
 
 val LocalHibikiPalette = compositionLocalOf { WashiPalette }
