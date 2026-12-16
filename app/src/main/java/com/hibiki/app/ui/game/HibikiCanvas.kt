@@ -38,11 +38,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.hibiki.app.audio.RegisterTier
+import com.hibiki.app.audio.RoomAcousticProfile
+import com.hibiki.app.audio.RoomHarmony
 import com.hibiki.app.physics.AimPreview
 import com.hibiki.app.physics.ChimeTarget
 import com.hibiki.app.physics.OneWayGate
 import com.hibiki.app.physics.PhysicsConstants
 import com.hibiki.app.physics.PortalPair
+import com.hibiki.app.physics.Room
 import com.hibiki.app.physics.StoneBumper
 import com.hibiki.app.physics.SwitchTrigger
 import com.hibiki.app.physics.ToggleWall
@@ -113,8 +117,13 @@ private class CanvasDrawCache {
     var stoneOutlineStroke: Stroke = Stroke(width = 4.4f)
     var chimeLitStroke: Stroke = Stroke(width = 5.4f)
     var chimeUnlitStroke: Stroke = Stroke(width = 4.4f)
-    var chimeInnerStroke: Stroke = Stroke(width = 1.5f)
+    var chimeLowInnerStroke: Stroke = Stroke(width = 2.2f)
+    var chimeMidInnerStroke: Stroke = Stroke(width = 1.5f)
+    var chimeHighInnerStroke: Stroke = Stroke(width = 1.2f)
     var puckRimStroke: Stroke = Stroke(width = 1.4f)
+
+    private var lastHarmonyRoomId: Int = -1
+    private var roomHarmonyProfile: RoomAcousticProfile? = null
 
     private var lastBorderStrokePx: Float = -1f
     private var lastPullBackStrokePx: Float = -1f
@@ -163,8 +172,21 @@ private class CanvasDrawCache {
         stoneOutlineStroke = Stroke(width = 4.4f * scale)
         chimeLitStroke = Stroke(width = 5.4f * scale)
         chimeUnlitStroke = Stroke(width = 4.4f * scale)
-        chimeInnerStroke = Stroke(width = 1.5f * scale)
+        chimeLowInnerStroke = Stroke(width = 2.2f * scale)
+        chimeMidInnerStroke = Stroke(width = 1.5f * scale)
+        chimeHighInnerStroke = Stroke(width = 1.2f * scale)
         puckRimStroke = Stroke(width = 1.4f * scale)
+    }
+
+    fun harmonyFor(room: Room): RoomAcousticProfile {
+        val cached = roomHarmonyProfile
+        if (cached != null && lastHarmonyRoomId == room.id) {
+            return cached
+        }
+        val resolved = RoomHarmony.resolve(room)
+        lastHarmonyRoomId = room.id
+        roomHarmonyProfile = resolved
+        return resolved
     }
 
     fun ensureDensityStrokes(borderStrokePx: Float, pullBackStrokePx: Float) {
@@ -625,10 +647,13 @@ fun HibikiCanvas(
             )
         }
 
+        val harmony = drawCache.harmonyFor(room)
         for (chime in room.chimes) {
+            val tier = harmony.chimePitches[chime.id]?.tier ?: RegisterTier.MID
             drawChimeRing(
                 chime = chime,
                 isLit = allChimesLit || chime.id in hitChimeIds,
+                tier = tier,
                 viewport = viewport,
                 palette = palette,
                 cache = drawCache,
@@ -1248,6 +1273,7 @@ private fun DrawScope.drawStoneBumper(
 private fun DrawScope.drawChimeRing(
     chime: ChimeTarget,
     isLit: Boolean,
+    tier: RegisterTier,
     viewport: PlayfieldViewport,
     palette: HibikiPalette,
     cache: CanvasDrawCache,
@@ -1295,12 +1321,39 @@ private fun DrawScope.drawChimeRing(
             style = ringStroke,
         )
     }
-    drawCircle(
-        color = baseColor.copy(alpha = if (isLit) 0.65f else 0.36f),
-        radius = r * 0.56f,
-        center = center,
-        style = cache.chimeInnerStroke,
-    )
+    when (tier) {
+        RegisterTier.LOW -> {
+            drawCircle(
+                color = baseColor.copy(alpha = if (isLit) 0.62f else 0.50f),
+                radius = r * 0.58f,
+                center = center,
+                style = cache.chimeLowInnerStroke,
+            )
+        }
+        RegisterTier.MID -> {
+            drawCircle(
+                color = baseColor.copy(alpha = if (isLit) 0.55f else 0.42f),
+                radius = r * 0.52f,
+                center = center,
+                style = cache.chimeMidInnerStroke,
+            )
+        }
+        RegisterTier.HIGH -> {
+            val highAlpha = if (isLit) 0.52f else 0.40f
+            drawCircle(
+                color = baseColor.copy(alpha = highAlpha),
+                radius = r * 0.46f,
+                center = center,
+                style = cache.chimeHighInnerStroke,
+            )
+            drawCircle(
+                color = baseColor.copy(alpha = highAlpha),
+                radius = r * 0.64f,
+                center = center,
+                style = cache.chimeHighInnerStroke,
+            )
+        }
+    }
     drawCircle(
         color = baseColor,
         radius = (if (isLit) 4.8f else 3.4f) * scale,

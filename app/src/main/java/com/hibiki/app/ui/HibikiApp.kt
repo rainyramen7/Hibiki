@@ -57,6 +57,7 @@ import com.hibiki.app.data.ThemeMode
 import com.hibiki.app.haptics.AndroidHapticsController
 import com.hibiki.app.levels.RoomCatalog
 import com.hibiki.app.physics.PhysicsEvent
+import com.hibiki.app.physics.Room
 import com.hibiki.app.sensors.TiltTracker
 import com.hibiki.app.ui.components.ChapterSheet
 import com.hibiki.app.ui.components.HibikiIcons
@@ -130,12 +131,17 @@ fun HibikiApp() {
         }
     }
 
+    fun loadRoomIntoState(room: Room) {
+        soundEngine.setRoom(room)
+        gameStateHolder.value = GameReducer.loadRoom(room)
+    }
+
     // Hydrate initial room once when DataStore emits its first snapshot; never restart on pref toggles.
     val isProgressLoaded = progressOrNull != null
     LaunchedEffect(isProgressLoaded) {
         val loaded = progressOrNull ?: return@LaunchedEffect
         if (gameStateHolder.value == null) {
-            gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(loaded.currentRoomId))
+            loadRoomIntoState(RoomCatalog.roomById(loaded.currentRoomId))
         }
     }
 
@@ -157,6 +163,18 @@ fun HibikiApp() {
         val current = gameStateHolder.value ?: return
         val result = transform(current)
         gameStateHolder.value = result.state
+
+        if (current.phase !is PlayPhase.InFlight && result.state.phase is PlayPhase.InFlight) {
+            soundEngine.onShotStarted()
+        }
+        val prevFlight = current.phase as? PlayPhase.InFlight
+        if (
+            prevFlight != null &&
+            result.state.phase is PlayPhase.Resetting &&
+            result.events.none { it is PhysicsEvent.ShotEnded }
+        ) {
+            soundEngine.onShotReset(hadChimeHits = prevFlight.puck.hitChimeIds.isNotEmpty())
+        }
 
         if (result.aimTick) {
             haptics.onAimTick()
@@ -180,7 +198,7 @@ fun HibikiApp() {
         if (result.advanceToNextRoom) {
             val nextId = RoomCatalog.nextRoomId(result.state.room.id)
             if (nextId != null) {
-                gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(nextId))
+                loadRoomIntoState(RoomCatalog.roomById(nextId))
                 showCompletionBanner = false
                 scope.launch {
                     progressStore.setCurrentRoom(nextId)
@@ -194,7 +212,7 @@ fun HibikiApp() {
                 } else {
                     "Room 50 Cleared · $totalCleared / $totalRooms"
                 }
-                gameStateHolder.value = GameReducer.loadRoom(result.state.room)
+                loadRoomIntoState(result.state.room)
                 showCompletionBanner = true
             }
         }
@@ -417,7 +435,7 @@ fun HibikiApp() {
                 clearedRoomIds = progress.clearedRoomIds,
                 hapticsEnabled = progress.hapticsEnabled,
                 onSelectRoom = { roomId ->
-                    gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(roomId))
+                    loadRoomIntoState(RoomCatalog.roomById(roomId))
                     showCompletionBanner = false
                     showChapterSheet = false
                     scope.launch {
@@ -431,7 +449,7 @@ fun HibikiApp() {
                     }
                 },
                 onResetProgress = {
-                    gameStateHolder.value = GameReducer.loadRoom(RoomCatalog.roomById(1))
+                    loadRoomIntoState(RoomCatalog.roomById(1))
                     showCompletionBanner = false
                     showChapterSheet = false
                     scope.launch {
